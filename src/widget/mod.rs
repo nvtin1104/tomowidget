@@ -1,0 +1,208 @@
+//! Khung chung cho mọi widget.
+//!
+//! Manifest và schema cài đặt là dữ liệu thuần (serde), nên sau này một widget cài từ ngoài
+//! có thể khai báo chúng trong file và chỉ cần một kiểu mới cài đặt trait [`Widget`].
+
+pub mod clock;
+
+use eframe::egui::{Color32, Ui, Vec2};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum FieldKind {
+    Toggle,
+    Slider {
+        min: f64,
+        max: f64,
+        step: f64,
+        percent: bool,
+    },
+    /// Các cặp (giá trị lưu, nhãn hiển thị).
+    Choice(Vec<(String, String)>),
+    /// Các màu gợi ý dạng `#RRGGBB`; người dùng vẫn chọn được màu khác.
+    Color(Vec<String>),
+    Text,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SettingField {
+    pub key: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub default: Value,
+}
+
+impl SettingField {
+    pub fn new(key: &str, label: &str, kind: FieldKind, default: impl Into<Value>) -> Self {
+        Self { key: key.into(), label: label.into(), kind, default: default.into() }
+    }
+
+    pub fn choice(key: &str, label: &str, options: &[(&str, &str)]) -> Self {
+        let all = options.iter().map(|(v, l)| ((*v).into(), (*l).into())).collect();
+        Self::new(key, label, FieldKind::Choice(all), options[0].0)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SettingGroup {
+    pub title: String,
+    pub fields: Vec<SettingField>,
+}
+
+impl SettingGroup {
+    pub fn new(title: &str, fields: Vec<SettingField>) -> Self {
+        Self { title: title.into(), fields }
+    }
+}
+
+/// Nhóm cài đặt mà app cung cấp sẵn cho mọi widget.
+pub fn window_settings() -> SettingGroup {
+    SettingGroup::new(
+        "Cửa sổ",
+        vec![
+            SettingField::new(
+                "window.opacity",
+                "Độ mờ nền",
+                FieldKind::Slider { min: 0.65, max: 0.80, step: 0.01, percent: true },
+                0.72,
+            ),
+            SettingField::new("window.blur", "Làm mờ hậu cảnh", FieldKind::Toggle, true),
+            SettingField::new("window.lock", "Khóa vị trí", FieldKind::Toggle, false),
+        ],
+    )
+}
+
+pub fn all_settings(widget: &dyn Widget) -> Vec<SettingGroup> {
+    let mut groups = widget.settings();
+    groups.push(window_settings());
+    groups
+}
+
+/// Giá trị cài đặt đã điền đủ mặc định.
+#[derive(Clone, Debug, Default)]
+pub struct Values(BTreeMap<String, Value>);
+
+impl Values {
+    pub fn resolve(groups: &[SettingGroup], stored: &BTreeMap<String, Value>) -> Self {
+        Self(
+            groups
+                .iter()
+                .flat_map(|g| &g.fields)
+                .map(|f| {
+                    let value = stored.get(&f.key).filter(|v| f.accepts(v)).unwrap_or(&f.default);
+                    (f.key.clone(), value.clone())
+                })
+                .collect(),
+        )
+    }
+
+    pub fn bool(&self, key: &str) -> bool {
+        self.0.get(key).and_then(Value::as_bool).unwrap_or_default()
+    }
+
+    pub fn f64(&self, key: &str) -> f64 {
+        self.0.get(key).and_then(Value::as_f64).unwrap_or_default()
+    }
+
+    pub fn f32(&self, key: &str) -> f32 {
+        self.f64(key) as f32
+    }
+
+    pub fn str(&self, key: &str) -> &str {
+        self.0.get(key).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    pub fn color(&self, key: &str) -> Color32 {
+        Color32::from_hex(self.str(key)).unwrap_or(crate::theme::MINT)
+    }
+}
+
+impl SettingField {
+    /// File cấu hình có thể bị sửa tay hoặc đến từ phiên bản khác.
+    fn accepts(&self, v: &Value) -> bool {
+        match &self.kind {
+            FieldKind::Toggle => v.is_boolean(),
+            FieldKind::Slider { min, max, .. } => {
+                v.as_f64().is_some_and(|x| (*min..=*max).contains(&x))
+            }
+            FieldKind::Choice(options) => {
+                v.as_str().is_some_and(|s| options.iter().any(|(o, _)| o == s))
+            }
+            FieldKind::Color(_) => v.as_str().is_some_and(|s| Color32::from_hex(s).is_ok()),
+            FieldKind::Text => v.is_string(),
+        }
+    }
+}
+
+/// Điều widget muốn app làm hộ sau khi vẽ xong.
+#[derive(Clone, Debug)]
+pub enum Action {
+    OpenSettings,
+    /// Dữ liệu riêng của widget đã đổi, cần lưu.
+    StateChanged,
+}
+
+pub struct Cx<'a> {
+    pub values: &'a Values,
+    /// Bản xem trước trong app quản lý: chỉ vẽ, không nhận thao tác.
+    pub preview: bool,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    pub tone: String,
+    pub volume: f32,
+}
+
+#[derive(Default)]
+pub struct Tick {
+    pub changed: bool,
+    /// Âm cần phát lặp cho tới khi trả về `None`.
+    pub sound: Option<Sound>,
+}
+
+pub trait Widget: Send + Sync {
+    fn manifest(&self) -> Manifest;
+    fn settings(&self) -> Vec<SettingGroup>;
+    fn load_state(&self, state: &Value);
+    fn save_state(&self) -> Value;
+    /// Chạy ở luồng nền vài lần mỗi giây, kể cả khi không có gì được vẽ.
+    fn tick(&self, values: &Values) -> Tick;
+    /// Vẽ vào toàn bộ `ui` và trả về kích thước cửa sổ mong muốn (điểm logic).
+    fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2;
+}
+
+/// Danh sách widget đi kèm app.
+pub fn registry() -> Vec<Arc<dyn Widget>> {
+    vec![Arc::new(clock::Clock::default())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_stored_values_fall_back_to_defaults() {
+        let stored = BTreeMap::from([
+            ("window.opacity".to_owned(), Value::from(5.0)),
+            ("window.blur".to_owned(), Value::from("có")),
+            ("window.lock".to_owned(), Value::from(true)),
+        ]);
+        let v = Values::resolve(&[window_settings()], &stored);
+        assert!((v.f32("window.opacity") - 0.72).abs() < 1e-6);
+        assert!(v.bool("window.blur"));
+        assert!(v.bool("window.lock"));
+    }
+}

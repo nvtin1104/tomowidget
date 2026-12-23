@@ -1,0 +1,45 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(not(windows))]
+compile_error!("TomoWidget hiện chỉ hỗ trợ Windows.");
+
+mod app;
+mod config;
+mod manager;
+mod platform;
+mod sound;
+mod theme;
+mod tray;
+mod widget;
+
+use eframe::egui::{IconData, ViewportBuilder};
+
+/// Tham số dùng khi khởi động cùng Windows: chạy thẳng xuống khay.
+pub const TRAY_ARG: &str = "--tray";
+
+fn main() -> eframe::Result {
+    let Some(instance) = platform::windows::Instance::acquire(r"Local\TomoWidget.show") else {
+        return Ok(());
+    };
+    let start_hidden = std::env::args().any(|a| a == TRAY_ARG);
+    let viewport = ViewportBuilder::default()
+        .with_title(app::TITLE)
+        .with_inner_size([860.0, 620.0])
+        .with_min_inner_size([760.0, 480.0])
+        .with_decorations(false)
+        // glow chọn định dạng pixel theo cửa sổ gốc, nên cửa sổ gốc cũng phải trong suốt.
+        .with_transparent(true)
+        .with_visible(!start_hidden)
+        .with_icon(IconData { rgba: tray::logo(64), width: 64, height: 64 });
+    let options = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Glow,
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "TomoWidget",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, instance, start_hidden)?))),
+    )
+}

@@ -1,0 +1,300 @@
+//! Obsidian Glass: màu, font và các control dùng chung.
+
+use eframe::egui::{
+    self, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
+use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
+
+pub const OBSIDIAN: Color32 = Color32::from_rgb(0x0D, 0x0F, 0x14);
+pub const RAISED: Color32 = Color32::from_rgb(0x15, 0x18, 0x1F);
+pub const IVORY: Color32 = Color32::from_rgb(0xF2, 0xF4, 0xF8);
+pub const MUTED: Color32 = Color32::from_rgb(0x98, 0xA0, 0xAE);
+pub const MINT: Color32 = Color32::from_rgb(0x5E, 0xEA, 0xD4);
+pub const AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+/// Khớp với góc bo mà Windows 11 cắt cho cửa sổ.
+pub const RADIUS: CornerRadius = CornerRadius::same(8);
+const CONTROL_RADIUS: CornerRadius = CornerRadius::same(6);
+
+pub fn hairline() -> Stroke {
+    Stroke::new(1.0, white(20)) // 0.08 * 255
+}
+
+pub fn white(alpha: u8) -> Color32 {
+    Color32::from_white_alpha(alpha)
+}
+
+pub fn tint(c: Color32, a: f32) -> Color32 {
+    c.gamma_multiply(a)
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+pub fn body(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+/// Họ font chữ số chọn được: (giá trị lưu, nhãn).
+pub const DIGIT_FONTS: &[(&str, &str)] =
+    &[("bahnschrift", "Bahnschrift"), ("segoe", "Segoe UI"), ("mono", "Cascadia")];
+
+pub fn digits(name: &str, size: f32) -> FontId {
+    let known = DIGIT_FONTS.iter().find(|(v, _)| *v == name).unwrap_or(&DIGIT_FONTS[0]);
+    FontId::new(size, FontFamily::Name(known.0.into()))
+}
+
+pub fn install(ctx: &Context) {
+    ctx.set_fonts(fonts());
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        let v = &mut style.visuals;
+        v.panel_fill = OBSIDIAN;
+        v.window_fill = RAISED;
+        v.window_stroke = hairline();
+        v.window_corner_radius = RADIUS;
+        v.menu_corner_radius = RADIUS;
+        v.popup_shadow = egui::Shadow::NONE;
+        v.extreme_bg_color = Color32::from_rgb(0x08, 0x0A, 0x0D);
+        v.override_text_color = None;
+        v.selection.bg_fill = tint(MINT, 0.28);
+        v.selection.stroke = Stroke::new(1.0, MINT);
+        v.slider_trailing_fill = true;
+        v.handle_shape = egui::style::HandleShape::Circle;
+        let w = &mut v.widgets;
+        for (state, fill, line, text) in [
+            (&mut w.noninteractive, 0, 20, MUTED),
+            (&mut w.inactive, 14, 20, IVORY),
+            (&mut w.hovered, 26, 40, IVORY),
+            (&mut w.active, 36, 60, IVORY),
+            (&mut w.open, 26, 40, IVORY),
+        ] {
+            state.bg_fill = white(fill.max(14));
+            state.weak_bg_fill = white(fill);
+            state.bg_stroke = Stroke::new(1.0, white(line));
+            state.fg_stroke = Stroke::new(1.0, text);
+            state.corner_radius = CONTROL_RADIUS;
+            state.expansion = 0.0;
+        }
+        style.spacing.item_spacing = vec2(8.0, 8.0);
+        style.spacing.button_padding = vec2(10.0, 5.0);
+        style.spacing.interact_size = vec2(36.0, 26.0);
+        style.spacing.slider_width = 170.0;
+        style.spacing.slider_rail_height = 4.0;
+        for font in style.text_styles.values_mut() {
+            font.size = 13.5;
+        }
+        style.interaction.selectable_labels = false;
+    });
+}
+
+fn fonts() -> FontDefinitions {
+    let mut defs = FontDefinitions::default();
+    let fallback = defs.families[&FontFamily::Proportional].clone();
+    let dir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
+    let dir = std::path::Path::new(&dir).join("Fonts");
+    let mut add = |family: FontFamily, file: &str, axes: &[(&[u8; 4], f32)]| {
+        let mut chain = fallback.clone();
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            let mut data = FontData::from_owned(bytes);
+            for (tag, value) in axes {
+                data.tweak.coords.push(*tag, *value);
+            }
+            let name = format!("{family:?}");
+            defs.font_data.insert(name.clone(), Arc::new(data));
+            chain.insert(0, name);
+        }
+        defs.families.insert(family, chain);
+    };
+    let named = |n: &str| FontFamily::Name(n.into());
+    add(FontFamily::Proportional, "segoeui.ttf", &[]);
+    add(named("semibold"), "seguisb.ttf", &[]);
+    add(named("bahnschrift"), "bahnschrift.ttf", &[(b"wght", 340.0)]);
+    add(named("segoe"), "SegUIVar.ttf", &[(b"wght", 330.0), (b"opsz", 36.0)]);
+    add(named("mono"), "CascadiaMono.ttf", &[(b"wght", 300.0)]);
+    defs
+}
+
+pub fn text(p: &Painter, pos: Pos2, align: Align2, s: &str, font: FontId, c: Color32) -> Rect {
+    p.text(pos, align, s, font, c)
+}
+
+// ---------------------------------------------------------------- control
+
+pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str, accent: Color32) -> Response {
+    let (rect, mut r) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    let selected = *on;
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), selected, name)
+    });
+    let t = ui.ctx().animate_bool_responsive(r.id, *on);
+    let p = ui.painter();
+    let off = white(if r.hovered() { 40 } else { 26 });
+    p.rect_filled(rect, 10.0, off.lerp_to_gamma(accent, t));
+    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
+    p.circle_filled(pos2(x, rect.center().y), 7.0, IVORY.lerp_to_gamma(OBSIDIAN, t));
+    focus_ring(ui, &r);
+    r
+}
+
+pub fn segmented(
+    ui: &mut Ui,
+    current: &str,
+    options: &[(String, String)],
+    accent: Color32,
+) -> Option<String> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (value, label) in options {
+            if chip(ui, label, value == current, accent).clicked() {
+                picked = Some(value.clone());
+            }
+        }
+    });
+    picked
+}
+
+pub fn chip(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), body(12.5), Color32::PLACEHOLDER);
+    let size = vec2((galley.size().x + 18.0).max(28.0), 26.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+    let (fill, line, fg) = match (selected, r.hovered()) {
+        (true, _) => (tint(accent, 0.16), tint(accent, 0.55), accent),
+        (false, true) => (white(22), white(36), IVORY),
+        (false, false) => (white(10), white(18), MUTED),
+    };
+    let p = ui.painter();
+    p.rect(rect, CONTROL_RADIUS, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    p.galley(rect.center() - galley.size() / 2.0, galley, fg);
+    focus_ring(ui, &r);
+    r
+}
+
+/// Nút chính: nền màu nhấn, chữ tối.
+pub fn primary(ui: &mut Ui, label: &str, accent: Color32) -> Response {
+    let button = egui::Button::new(egui::RichText::new(label).color(OBSIDIAN).font(semibold(13.0)))
+        .fill(accent)
+        .stroke(Stroke::NONE);
+    ui.add(button)
+}
+
+fn focus_ring(ui: &Ui, r: &Response) {
+    if r.has_focus() {
+        let ring = Stroke::new(1.0, white(150));
+        ui.painter().rect_stroke(r.rect.expand(2.0), 8.0, ring, StrokeKind::Outside);
+    }
+}
+
+// ---------------------------------------------------------------- icon
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Timer,
+    Alarm,
+    Countdown,
+    Settings,
+    Close,
+    Play,
+    Pause,
+    Reset,
+    Trash,
+}
+
+pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
+    let r = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    if r.hovered() {
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, white(24));
+    }
+    let color = if r.hovered() && color == MUTED { IVORY } else { color };
+    draw_icon(ui.painter(), rect.center(), rect.height() * 0.27, icon, color);
+    focus_ring(ui, &r);
+    r
+}
+
+pub fn icon_button_inline(ui: &mut Ui, icon: Icon, name: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+    icon_button(ui, rect, icon, name, MUTED)
+}
+
+/// Icon nét mảnh, `r` là nửa cạnh.
+pub fn draw_icon(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32) {
+    let s = Stroke::new((r * 0.2).max(1.1), color);
+    let at = |x: f32, y: f32| pos2(c.x + x * r, c.y + y * r);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), s));
+    };
+    let arc = |cx: f32, cy: f32, rad: f32, from: f32, to: f32| {
+        let pts = (0..=20)
+            .map(|i| {
+                let a = from + (to - from) * i as f32 / 20.0;
+                at(cx + rad * a.cos(), cy + rad * a.sin())
+            })
+            .collect();
+        p.add(Shape::line(pts, s));
+    };
+    match icon {
+        Icon::Timer => {
+            p.circle_stroke(at(0.0, 0.15), r * 0.82, s);
+            line(&[(-0.3, -1.0), (0.3, -1.0)]);
+            line(&[(0.0, 0.15), (0.35, -0.25)]);
+        }
+        Icon::Alarm => {
+            arc(0.0, -0.2, 0.62, PI, TAU);
+            line(&[
+                (-0.62, -0.2),
+                (-0.62, 0.3),
+                (-0.9, 0.6),
+                (0.9, 0.6),
+                (0.62, 0.3),
+                (0.62, -0.2),
+            ]);
+            line(&[(-0.22, 0.95), (0.22, 0.95)]);
+        }
+        Icon::Countdown => {
+            line(&[(-0.7, -0.95), (0.7, -0.95)]);
+            line(&[(-0.7, 0.95), (0.7, 0.95)]);
+            line(&[(-0.5, -0.95), (-0.5, -0.5), (0.5, 0.5), (0.5, 0.95)]);
+            line(&[(0.5, -0.95), (0.5, -0.5), (-0.5, 0.5), (-0.5, 0.95)]);
+        }
+        Icon::Settings => {
+            for (y, x) in [(-0.6, 0.35), (0.0, -0.35), (0.6, 0.15)] {
+                line(&[(-0.95, y), (0.95, y)]);
+                p.circle_filled(at(x, y), r * 0.26, color);
+            }
+        }
+        Icon::Close => {
+            line(&[(-0.7, -0.7), (0.7, 0.7)]);
+            line(&[(0.7, -0.7), (-0.7, 0.7)]);
+        }
+        Icon::Play => {
+            let pts = vec![at(-0.55, -0.8), at(0.8, 0.0), at(-0.55, 0.8)];
+            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        Icon::Pause => {
+            for x in [-0.42, 0.42] {
+                let bar = Rect::from_center_size(at(x, 0.0), vec2(r * 0.38, r * 1.5));
+                p.rect_filled(bar, 1.0, color);
+            }
+        }
+        Icon::Reset => {
+            arc(0.0, 0.0, 0.8, -0.3 * PI, 1.35 * PI);
+            line(&[(-0.95, -0.95), (-0.42, -0.72), (-0.6, -0.15)]);
+        }
+        Icon::Trash => {
+            line(&[(-0.8, -0.6), (0.8, -0.6)]);
+            line(&[(-0.3, -0.6), (-0.3, -0.95), (0.3, -0.95), (0.3, -0.6)]);
+            line(&[(-0.6, -0.6), (-0.5, 0.95), (0.5, 0.95), (0.6, -0.6)]);
+        }
+    }
+}
