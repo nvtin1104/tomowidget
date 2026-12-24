@@ -78,8 +78,9 @@ impl Clock {
         );
         ui.painter().rect_filled(rect, 6., theme::tint(accent, if ringing { 1.0 } else { 0.08 }));
         if !cx.preview {
-            let response =
-                ui.interact(rect, ui.scope_id().with("alarm-link"), eframe::egui::Sense::click());
+            let response = ui
+                .interact(rect, ui.scope_id().with("alarm-link"), eframe::egui::Sense::click())
+                .on_hover_cursor(theme::HAND);
             response.widget_info(|| {
                 eframe::egui::WidgetInfo::labeled(
                     eframe::egui::Role::Button,
@@ -583,15 +584,17 @@ mod tests {
                 };
                 let mut out = ctx.run_ui(input, |ui| size = clock.ui(ui, &mut cx));
                 out.textures_delta.clear();
-                (out.shapes.len(), size, cx.actions)
+                (out.shapes.len(), size, cx.actions, out.platform_output.cursor_icon)
             };
             draw(vec![]);
-            let (idle, size, _) = draw(vec![]);
+            let (idle, size, ..) = draw(vec![]);
             let center = (size / 2.).to_pos2();
             let mut click = |dx: f32| {
                 let pos = center + vec2(dx, 0.);
                 draw(vec![Event::PointerMoved(pos)]);
-                assert!(draw(vec![]).0 > idle, "Chưa hiện nút khi di chuột");
+                let hovered = draw(vec![]);
+                assert!(hovered.0 > idle, "Chưa hiện nút khi di chuột");
+                assert_eq!(hovered.3, theme::HAND);
                 let mut actions = vec![];
                 for pressed in [true, false] {
                     let button = PointerButton::Primary;

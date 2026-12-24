@@ -153,7 +153,7 @@ fn button(
 ) -> Response {
     use eframe::egui::{Role, WidgetInfo};
     let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.));
-    let r = ui.interact(rect, id, Sense::click());
+    let r = ui.interact(rect, id, Sense::click()).on_hover_cursor(theme::HAND);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let radius = radius * press_scale(ui, &r) * (0.7 + 0.3 * t);
     let c = lifted(&r, t);

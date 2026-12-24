@@ -186,6 +186,7 @@ fn list(
                 let time = format!("{:02}:{:02}", a.hour, a.minute);
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 78.), Sense::click());
+                let r = r.on_hover_cursor(theme::HAND);
                 r.widget_info(|| {
                     let name = tf("Sửa báo thức {}", &time);
                     egui::WidgetInfo::labeled(egui::Role::Button, true, name)
@@ -245,7 +246,8 @@ fn clipped(ui: &Ui, left_center: egui::Pos2, width: f32, s: &str, size: f32, col
 }
 
 fn round_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str) -> bool {
-    let r = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    let r =
+        ui.interact(rect, ui.scope_id().with(name), Sense::click()).on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let radius = rect.width() / 2.;
     let fill = if r.hovered() { TEXT } else { ACCENT };
@@ -260,6 +262,7 @@ fn round_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str) -> bool {
 /// Hàng dẫn tới trang khác: nhãn bên trái, giá trị và mũi tên bên phải.
 fn link_row(ui: &mut Ui, label: &str, value: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     surface(ui, rect, &r);
     let p = ui.painter();
@@ -399,6 +402,7 @@ fn header(ui: &mut Ui, title: &str, left: impl FnOnce(&mut Ui), right: impl FnOn
 
 fn day(ui: &mut Ui, on: &mut bool, name: &str) {
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
     if r.clicked() {
         *on = !*on;
     }
@@ -417,6 +421,11 @@ fn day(ui: &mut Ui, on: &mut bool, name: &str) {
 /// Bánh xe số: kéo, cuộn chuột, bấm vào số, phím mũi tên hoặc gõ thẳng số.
 pub fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
     let r = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
+    let r = if r.dragged() {
+        r.on_hover_and_drag_cursor(egui::CursorIcon::Grabbing)
+    } else {
+        r.on_hover_cursor(theme::HAND)
+    };
     let current = f64::from(*value);
     r.widget_info(|| egui::WidgetInfo::slider(true, current, name));
     // Khoảng lệch của số đang chọn so với giữa, tính theo hàng.
@@ -661,6 +670,7 @@ fn tone_row(
 ) -> Option<Row> {
     ui.push_id(tone, |ui| {
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click());
+        let r = r.on_hover_cursor(theme::HAND);
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label)
         });

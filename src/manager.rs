@@ -216,6 +216,7 @@ fn row_fill(selected: bool, hovered: bool) -> Color32 {
 
 fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool, outlined: bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let line = if outlined || r.has_focus() {
         Stroke::new(1., theme::white(if r.hovered() || r.has_focus() { 70 } else { 40 }))
@@ -232,6 +233,7 @@ fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool, outlined: bool) -> 
 
 fn entry_row(shared: &Shared, state: &mut State, ui: &mut Ui, e: &Entry, selected: bool) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &e.name));
     let line = if r.has_focus() { Stroke::new(1., theme::white(70)) } else { Stroke::NONE };
     let p = ui.painter();
@@ -280,8 +282,8 @@ fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
 
 fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(width, 228.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
     let active = r.hovered() || r.has_focus();
     let (fill, line) = if active { (SELECTED, 90) } else { (CARD, 24) };
     let line = Stroke::new(1., theme::white(line));
@@ -350,7 +352,9 @@ fn language(shared: &Shared, ui: &mut Ui) {
                             shared.set_language(ui.ctx(), lang);
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_cursor(theme::HAND);
         });
     });
 }
@@ -589,7 +593,9 @@ fn field(ui: &mut Ui, f: &SettingField, values: &Values) -> Option<Value> {
                             picked = Some(tone);
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_cursor(theme::HAND);
             picked.map(|tone: String| tone.into())
         }
         FieldKind::Choice(options) => {
@@ -609,6 +615,7 @@ fn color(ui: &mut Ui, swatches: &[String], current: Color32) -> Option<Value> {
     for hex in swatches {
         let Ok(c) = Color32::from_hex(hex) else { continue };
         let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+        let r = r.on_hover_cursor(theme::HAND);
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::RadioButton, true, c == current, hex)
         });
@@ -622,7 +629,12 @@ fn color(ui: &mut Ui, swatches: &[String], current: Color32) -> Option<Value> {
         }
     }
     let mut rgb = [current.r(), current.g(), current.b()];
-    if ui.color_edit_button_srgb(&mut rgb).on_hover_text(t("Màu khác")).changed() {
+    if ui
+        .color_edit_button_srgb(&mut rgb)
+        .on_hover_cursor(theme::HAND)
+        .on_hover_text(t("Màu khác"))
+        .changed()
+    {
         picked = Some(format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]));
     }
     picked.map(Value::from)

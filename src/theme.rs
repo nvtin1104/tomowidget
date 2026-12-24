@@ -60,6 +60,9 @@ pub fn digits(name: &str, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(known.0.into()))
 }
 
+/// Con trỏ khi di chuột vào chỗ bấm được.
+pub const HAND: egui::CursorIcon = egui::CursorIcon::PointingHand;
+
 pub fn install(ctx: &Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
@@ -75,6 +78,7 @@ pub fn install(ctx: &Context) {
         v.override_text_color = None;
         v.selection.bg_fill = tint(TEXT, 0.28);
         v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.interact_cursor = Some(HAND);
         v.slider_trailing_fill = true;
         v.handle_shape = egui::style::HandleShape::Circle;
         let w = &mut v.widgets;
@@ -172,7 +176,8 @@ pub fn text(p: &Painter, pos: Pos2, align: Align2, s: &str, font: FontId, c: Col
 // ---------------------------------------------------------------- control
 
 pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str, accent: Color32) -> Response {
-    let (rect, mut r) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    let mut r = r.on_hover_cursor(HAND);
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
@@ -206,6 +211,7 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), body(12.5), Color32::PLACEHOLDER);
     let size = vec2((galley.size().x + 18.0).max(28.0), 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let r = r.on_hover_cursor(HAND);
     r.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
@@ -281,7 +287,14 @@ pub fn slider(
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, TEXT);
         visuals.widgets.active.bg_fill = ACCENT;
         visuals.widgets.active.fg_stroke = Stroke::new(2., TEXT);
-        ui.add(slider);
+        if ui.add(slider).hovered() {
+            // Ô số bên cạnh có con trỏ riêng, chỉ đổi khi chưa ai đặt.
+            ui.output_mut(|o| {
+                if o.cursor_icon == egui::CursorIcon::Default {
+                    o.cursor_icon = HAND;
+                }
+            });
+        }
     });
     // So giá trị thay vì tin changed(): slider làm tròn theo bước nên hay báo đổi giả.
     *value = (*value * 1000.0).round() / 1000.0;
@@ -330,7 +343,7 @@ pub enum Icon {
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
-    let r = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    let r = ui.interact(rect, ui.scope_id().with(name), Sense::click()).on_hover_cursor(HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     if r.hovered() {
         ui.painter().rect_filled(rect, CONTROL_RADIUS, white(24));
