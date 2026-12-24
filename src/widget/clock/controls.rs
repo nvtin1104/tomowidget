@@ -3,7 +3,8 @@
 use crate::i18n::t as tr;
 use crate::theme::{self, Icon, MUTED};
 use eframe::egui::{
-    Color32, Id, Pos2, Rect, Response, Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2,
+    vec2,
 };
 use std::f32::consts::TAU;
 
@@ -123,6 +124,29 @@ pub fn overlay(
     out
 }
 
+/// Nhãn lúc hết giờ, chừa chỗ bên phải cho nút theo `t`. Trả về vùng chữ.
+pub fn finished_label(
+    p: &Painter,
+    area: Rect,
+    scale: f32,
+    t: f32,
+    name: String,
+    accent: Color32,
+) -> Rect {
+    let mut text = area.shrink2(vec2(14. * scale, 0.));
+    text.max.x -= t * 42. * scale;
+    let small = theme::semibold(11. * scale);
+    let title = super::truncated(p, tr("Đã hết giờ").to_owned(), small, MUTED, text.width());
+    let name = super::truncated(p, name, theme::semibold(16. * scale), accent, text.width());
+    let block = vec2(title.size().x.max(name.size().x), title.size().y + name.size().y);
+    let block = Rect::from_center_size(text.center(), block);
+    let left = |width: f32| block.center().x - width / 2.;
+    let split = block.top() + title.size().y;
+    p.galley(pos2(left(title.size().x), block.top()), title, MUTED);
+    p.galley(pos2(left(name.size().x), split), name, accent);
+    block
+}
+
 /// Màn hết giờ: nhãn là chính, bấm vào nhãn để tắt. Di chuột thì nhãn nhường chỗ cho nút chạy lại.
 /// Đích cố định không chạy lại được nên nút đó là nút tắt.
 pub fn finished(
@@ -136,15 +160,7 @@ pub fn finished(
 ) -> Option<Press> {
     let mut out = None;
     let radius = 17. * scale;
-    let mut text = area.shrink2(vec2(14. * scale, 0.));
-    text.max.x -= t * (radius * 2. + 8. * scale);
-
-    let p = ui.painter().clone();
-    let small = theme::semibold(11. * scale);
-    let title = super::truncated(&p, tr("Đã hết giờ").to_owned(), small, MUTED, text.width());
-    let name = super::truncated(&p, name, theme::semibold(16. * scale), accent, text.width());
-    let block = vec2(title.size().x.max(name.size().x), title.size().y + name.size().y);
-    let block = Rect::from_center_size(text.center(), block);
+    let block = finished_label(ui.painter(), area, scale, t, name, accent);
     let r = ui
         .interact(block, key(ui, "finished-label"), Sense::click())
         .on_hover_cursor(theme::HAND)
@@ -153,11 +169,6 @@ pub fn finished(
     if r.clicked() {
         out = Some(Press::Reset);
     }
-    let left = |width: f32| block.center().x - width / 2.;
-    let split = block.top() + title.size().y;
-    p.galley(pos2(left(title.size().x), block.top()), title, MUTED);
-    p.galley(pos2(left(name.size().x), split), name, accent);
-
     if t > 0. {
         let (label, kind, press) = if fixed {
             (tr("Tắt"), Icon::Stop, Press::Reset)

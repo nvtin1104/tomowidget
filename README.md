@@ -29,6 +29,8 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 - **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt. Trang tùy chỉnh có cùng các nút trong khung xem trước.
 - **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, widget chỉ hiện tên; di chuột vào để thấy nút chạy lại, bấm vào tên để tắt và đưa bộ đếm về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
+Trang tùy chỉnh của cả hai có năm **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền và Giấy. Chọn mẫu thay toàn bộ hình thức, nhưng giữ kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
+
 ### Mặt đồng hồ
 
 Bấm vào một đồng hồ trong thanh bên để chọn mặt cho nó.

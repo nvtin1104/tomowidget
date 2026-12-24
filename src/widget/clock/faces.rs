@@ -3,74 +3,90 @@
 use super::settings::Look;
 use crate::i18n::t as tr;
 use crate::theme::{self, MUTED, TEXT};
-use eframe::egui::{Color32, FontId, Painter, Pos2, Stroke, Vec2, pos2, vec2};
+use eframe::egui::text::LayoutJob;
+use eframe::egui::{Color32, FontId, Galley, Painter, Pos2, Stroke, TextFormat, Vec2, pos2, vec2};
 use jiff::civil::DateTime;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 const TIME_SIZE: f32 = 46.0;
 const DIAL_RADIUS: f32 = 58.0;
 
-struct Digits<'a> {
+pub struct Digits<'a> {
     p: &'a Painter,
-    font: FontId,
+    format: TextFormat,
     cell: f32,
+    /// Khoảng thêm sau mỗi ký tự.
+    gap: f32,
     cap_top: f32,
     cap_bottom: f32,
 }
 
 impl<'a> Digits<'a> {
     fn new(p: &'a Painter, name: &str, size: f32) -> Self {
-        let font = theme::digits(name, size);
-        let mut cell = 0.0_f32;
-        for d in '0'..='9' {
-            cell = cell.max(p.layout_no_wrap(d.into(), font.clone(), TEXT).size().x);
-        }
-        let zero = p.layout_no_wrap("0".into(), font.clone(), TEXT).mesh_bounds;
-        Self { p, font, cell, cap_top: zero.top(), cap_bottom: zero.bottom() }
+        Self::styled(p, name, size, None, 0.)
     }
 
-    fn cap(&self) -> f32 {
+    /// `weight` là độ đậm của font biến thiên, `spacing` tính theo cỡ chữ.
+    pub fn styled(
+        p: &'a Painter,
+        name: &str,
+        size: f32,
+        weight: Option<f32>,
+        spacing: f32,
+    ) -> Self {
+        let mut format = TextFormat::simple(theme::digits(name, size), Color32::PLACEHOLDER);
+        if let Some(weight) = weight {
+            format.coords.push(b"wght", weight);
+        }
+        let mut digits =
+            Self { p, format, cell: 0., gap: size * spacing, cap_top: 0., cap_bottom: 0. };
+        for d in '0'..='9' {
+            digits.cell = digits.cell.max(digits.glyph(d).size().x);
+        }
+        let zero = digits.glyph('0').mesh_bounds;
+        (digits.cap_top, digits.cap_bottom) = (zero.top(), zero.bottom());
+        digits
+    }
+
+    pub fn cell(&self) -> f32 {
+        self.cell
+    }
+
+    pub fn gap(&self) -> f32 {
+        self.gap
+    }
+
+    /// Một ký tự căn giữa quanh `x`.
+    pub fn draw(&self, p: &Painter, c: char, x: f32, baseline: f32, color: Color32) {
+        let g = self.glyph(c);
+        p.galley(pos2(x - g.size().x / 2., baseline - self.cap_bottom), g, color);
+    }
+
+    pub fn glyph(&self, c: char) -> Arc<Galley> {
+        self.p.layout_job(LayoutJob::single_section(c.into(), self.format.clone()))
+    }
+
+    pub fn cap(&self) -> f32 {
         self.cap_bottom - self.cap_top
     }
 
     /// Vẽ từ `left` trên đường gốc `baseline`; `color` là `None` thì chỉ đo.
-    fn run(&self, text: &str, left: f32, baseline: f32, color: Option<Color32>) -> f32 {
+    pub fn run(&self, text: &str, left: f32, baseline: f32, color: Option<Color32>) -> f32 {
         let mut x = left;
         for c in text.chars() {
-            let g = self.p.layout_no_wrap(c.into(), self.font.clone(), Color32::PLACEHOLDER);
+            let g = self.glyph(c);
             let w = if c.is_ascii_digit() { self.cell } else { g.size().x };
             if let Some(color) = color {
                 let at = pos2(x + (w - g.size().x) / 2.0, baseline - self.cap_bottom);
                 self.p.galley(at, g, color);
             }
-            x += w;
+            x += w + self.gap;
         }
         x - left
     }
 }
 
-/// Giữ cố định độ rộng từng ô số khi đồng hồ đổi giây.
-pub fn counter(
-    p: &Painter,
-    text: &str,
-    font: &str,
-    size: f32,
-    rect: eframe::egui::Rect,
-    color: Color32,
-) {
-    let mut digits = Digits::new(p, font, size);
-    let mut width = digits.run(text, 0., 0., None);
-    if width > rect.width() {
-        digits = Digits::new(p, font, size * rect.width() / width * 0.97);
-        width = digits.run(text, 0., 0., None);
-    }
-    digits.run(
-        text,
-        rect.center().x - width / 2.,
-        rect.center().y + digits.cap() / 2.,
-        Some(color),
-    );
-}
 fn hour_minute(look: &Look<'_>, t: DateTime) -> String {
     if look.twelve_hour {
         format!("{}:{:02}", (t.hour() + 11) % 12 + 1, t.minute())
@@ -246,12 +262,6 @@ pub fn date_width(p: &Painter, format: &str, t: DateTime, font: &FontId) -> f32 
     widest
 }
 
-/// Vạch thời gian còn lại ở mép dưới.
-pub fn progress(p: &Painter, left: f32, right: f32, y: f32, fraction: f32, color: Color32) {
-    p.line_segment([pos2(left, y), pos2(right, y)], Stroke::new(2.0, theme::white(20)));
-    let x = left + (right - left) * fraction;
-    p.line_segment([pos2(left, y), pos2(x, y)], Stroke::new(2.0, color));
-}
 #[cfg(test)]
 mod tests {
     use super::*;

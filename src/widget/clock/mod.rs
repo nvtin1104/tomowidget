@@ -2,18 +2,22 @@
 
 mod alarms;
 mod controls;
+mod counter;
+mod dash;
 pub(crate) mod engine;
 mod faces;
 mod panels;
 mod settings;
 
-use super::{Action, Cx, Manifest, SettingGroup, Sound, Tick, Values, Widget};
+use super::{Action, Cx, Manifest, SettingGroup, Sound, Template, Tick, Values, Widget};
 use crate::i18n::{self, t as tr, tf};
 use crate::theme::{self, Icon, MUTED};
 use controls::Press;
+use counter::{Reading, Skin};
+use dash::Display;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
-use engine::{Engine, Now, Phase, duration_text};
+use engine::{Countdown, Engine, Now, Phase, duration_text};
 use serde_json::Value;
 use settings::Look;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -21,6 +25,9 @@ use std::time::Duration;
 
 pub(crate) const DAYS: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 const PANEL_PAD: f32 = 14.0;
+/// Bề rộng tối thiểu để đủ chỗ cho ba nút của đếm giờ, và cho tên cùng nút lúc hết giờ.
+const TIMER_MIN: f32 = 140.;
+const COUNTDOWN_MIN: f32 = 172.;
 
 #[derive(Default)]
 struct Inner {
@@ -183,6 +190,11 @@ impl Clock {
         let press = controls::overlay(ui, area, scale, t, running, accent);
         self.press(cx, press, now);
     }
+    /// Tên người dùng đặt, không có thì là tên loại widget.
+    fn title(&self, v: &Values) -> String {
+        let name = Some(v.str("item.name")).filter(|n| !n.trim().is_empty());
+        name.map_or_else(|| i18n::name(self.name), i18n::name)
+    }
     fn press(&self, cx: &mut Cx<'_>, press: Option<Press>, now: Now) {
         let engine = &mut self.lock().engine;
         match press {
@@ -216,6 +228,32 @@ impl Widget for Clock {
     }
     fn display_settings(&self, v: &Values) -> Vec<SettingGroup> {
         settings::groups(if self.id == "clock" { v.str("face") } else { self.id })
+    }
+
+    fn templates(&self) -> Vec<Template> {
+        settings::templates(self.id)
+    }
+
+    fn sample(&self, ui: &Ui, area: Rect, values: &Values) {
+        let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        counter::sample(&p, area, self.id, values, &self.title(values));
+    }
+
+    fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
+        if self.id == "clock" {
+            return None;
+        }
+        let mut values = values.clone();
+        values.set("scale", 1.);
+        let skin = Skin::read(&values);
+        Some(if self.id == "countdown" {
+            let c = self.lock().engine.countdown(Now::read()).clone();
+            countdown_size(ui.painter(), &skin, &c, Now::read())
+        } else {
+            let ms = self.lock().engine.stopwatch.elapsed(Now::read().ms);
+            let text = stopwatch_text(ms, &values, skin.short());
+            skin.size(ui.painter(), &text, TIMER_MIN)
+        })
     }
 
     fn load_state(&self, state: &Value) {
@@ -348,22 +386,57 @@ impl Widget for Clock {
             let watch = &self.lock().engine.stopwatch;
             (watch.elapsed(now.ms), watch.started.is_some())
         };
-        let mut text = format!("{:02}:{:02}:{:02}", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60);
-        if v.bool("precision") {
-            text.push_str(&format!(".{:02}", ms / 10 % 100));
-        }
-        // Chỉ có chữ số. Nút điều khiển phủ lên khi di chuột.
-        let size = vec2(if v.bool("precision") { 214. } else { 172. }, 66.) * scale;
+        let skin = Skin::read(v);
+        let text = stopwatch_text(ms, v, skin.short());
+        let to_next = 1000 - ms % 1000;
+        let size = skin.size(&p, &text, TIMER_MIN);
         let area = Rect::from_min_size(full.min, size);
-        let color = v.color("digits").gamma_multiply(1. - 0.95 * t);
-        faces::counter(&p, &text, v.str("font"), 34. * scale, area.shrink(14. * scale), color);
+        let reading = Reading {
+            text: &text,
+            tail: 2,
+            caption: &self.title(v),
+            // Mỗi phút một vòng.
+            fraction: Some((ms % 60000) as f32 / 60000.),
+            next: dash::rolled(to_next).filter(|_| running).map(|roll| {
+                // Phần trăm giây đổi quá nhanh để lăn, nên giữ nguyên.
+                let mut next = stopwatch_text(ms - ms % 1000 + 1000, v, skin.short());
+                if v.bool("precision") {
+                    next.replace_range(next.len() - 2.., &text[text.len() - 2..]);
+                }
+                (next, roll)
+            }),
+            down: false,
+            fade: 1. - 0.95 * t,
+            dim: 1.,
+        };
+        skin.paint(&p, area, &reading);
         self.overlay(ui, cx, area, t, running, now);
         if running {
-            let wait = if v.bool("precision") { 33 } else { 1000 - now.ms.rem_euclid(1000) + 5 };
+            let wait = match skin.display {
+                Display::Reel if to_next <= dash::ROLL_MS => 16,
+                _ if v.bool("precision") => 33,
+                Display::Reel => dash::next_frame(to_next),
+                _ => to_next + 5,
+            };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
         size
     }
+}
+
+fn stopwatch_text(ms: i64, v: &Values, short: bool) -> String {
+    let text = format!("{:02}:{:02}:{:02}", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60);
+    let mut text = counter::trim_hours(text, short);
+    if v.bool("precision") {
+        text.push_str(&format!(".{:02}", ms / 10 % 100));
+    }
+    text
+}
+
+/// Tính theo cả lượt đếm để cửa sổ không co lại giữa chừng.
+fn countdown_size(p: &Painter, skin: &Skin<'_>, c: &Countdown, now: Now) -> Vec2 {
+    let longest = duration_text(c.total().max(c.left(now)));
+    skin.size(p, &counter::trim_hours(longest, skin.short()), COUNTDOWN_MIN)
 }
 
 /// Hình minh họa tĩnh cho card ở trang Thêm widget.
@@ -373,7 +446,6 @@ pub fn thumbnail(ui: &Ui, id: &str, area: Rect) {
     let clock = Clock::new("clock", "");
     let stored = [("face".to_owned(), Value::from("analog"))].into();
     let values = Values::resolve(&crate::widget::all_settings(&clock), &stored);
-    let line = Rect::from_center_size(c, vec2(area.width() - 24., 40.));
     match id {
         "clock" => {
             let look = Look::read("analog", &values);
@@ -381,12 +453,14 @@ pub fn thumbnail(ui: &Ui, id: &str, area: Rect) {
             let size = faces::measure(&p, &look, time);
             faces::paint(&p, &look, time, look.accent, c, (area.height() - 24.) / size.y);
         }
-        "countdown" => {
-            faces::counter(&p, "04:59", "bahnschrift", 34., line, theme::TEXT);
-            let y = line.bottom() + 6.;
-            faces::progress(&p, c.x - 42., c.x + 42., y, 0.7, theme::ACCENT);
+        _ => {
+            let widget = Clock::new(if id == "timer" { "timer" } else { "countdown" }, "");
+            let short = [("format".to_owned(), Value::from("short"))].into();
+            let mut values = Values::resolve(&crate::widget::all_settings(&widget), &short);
+            values.set("window.opacity", 0.);
+            values.set("window.border", false);
+            counter::sample(&p, area.shrink(12.), id, &values, "");
         }
-        _ => faces::counter(&p, "00:12.48", "bahnschrift", 34., line, theme::TEXT),
     }
 }
 
@@ -421,75 +495,66 @@ impl Clock {
         let c = self.lock().engine.countdown(now).clone();
         let done = c.phase == Phase::Done;
         let running = c.phase == Phase::Running;
-        let text = duration_text(c.left(now));
-        // Từ 100 giờ trở lên cần thêm chỗ. Tính theo cả lượt để không co lại giữa chừng.
-        let extra = duration_text(c.total().max(c.left(now))).len().saturating_sub(8) as f32 * 19.;
-        let caption = v.bool("caption");
-        let size = vec2(172. + extra, if caption { 86. } else { 66. }) * scale;
+        let skin = Skin::read(v);
         let full = ui.max_rect();
         let accent = v.color("accent");
-        let area = Rect::from_min_size(full.min, vec2(full.width().max(size.x), size.y));
-        let fade = 1. - 0.95 * t;
         let p = ui.painter().clone();
-
-        let name = Some(v.str("item.name")).filter(|n| !n.trim().is_empty());
-        let name = name.map_or_else(|| tr("Đếm ngược").to_owned(), i18n::name);
-        if done && !cx.preview {
+        let size = countdown_size(&p, &skin, &c, now);
+        let area = Rect::from_min_size(full.min, vec2(full.width().max(size.x), size.y));
+        let name = self.title(v);
+        if done {
             // Nhịp sáng nhẹ trong lúc đang kêu.
             let late = c.target.duration_until(now.local).as_secs();
-            if (0..300).contains(&late) {
+            if !cx.preview && (0..300).contains(&late) {
                 let beat = (now.ms.rem_euclid(1400) as f32 / 1400. * std::f32::consts::TAU).sin();
                 let glow = theme::tint(accent, 0.07 + 0.06 * beat);
                 p.rect_filled(full, v.f32("window.radius"), glow);
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
-            controls::ripple(ui, full);
-            let press = controls::finished(ui, area, scale, t, c.fixed, name, accent);
-            self.press(cx, press, now);
+            if cx.preview {
+                controls::finished_label(&p, area, scale, 0., name, accent);
+            } else {
+                controls::ripple(ui, full);
+                let press = controls::finished(ui, area, scale, t, c.fixed, name, accent);
+                self.press(cx, press, now);
+            }
             return size;
         }
-        // Tên nằm dưới cùng, trên thanh tiến trình. Bản xem trước lúc hết giờ thì luôn hiện.
-        let mut body = area;
-        if caption || done {
-            let label = if done {
-                tf("Hết giờ · {}", name)
-            } else if v.bool("show_target") && c.fixed {
-                format!("{name} · {}", i18n::date("full", c.target))
+        // Giờ vẫn hiện khi lượt đếm dài hơn một giờ, để số không đổi chỗ giữa chừng.
+        let short = skin.short() && c.total().max(c.left(now)) < 3_600_000;
+        let text = counter::trim_hours(duration_text(c.left(now)), short);
+        // Số đổi khi thời gian còn lại chạm bội số của một giây.
+        let to_next = c.left(now) % 1000;
+        let caption = if v.bool("show_target") && c.fixed {
+            format!("{name} · {}", i18n::date("full", c.target))
+        } else {
+            name
+        };
+        let left = c.fraction(now);
+        let reading = Reading {
+            text: &text,
+            tail: 2,
+            caption: &caption,
+            fraction: (c.phase != Phase::Ready).then_some(if v.bool("progress_grow") {
+                1. - left
             } else {
-                name
-            };
-            let color = if done { accent } else { MUTED.gamma_multiply(fade) };
-            let font = theme::semibold(12. * scale);
-            let text = truncated(&p, label, font, color, area.width() - 24. * scale);
-            let y = area.bottom() - if caption { 20. } else { 14. } * scale;
-            p.galley(
-                pos2(area.center().x - text.size().x / 2., y - text.size().y / 2.),
-                text,
-                color,
-            );
-            body.max.y = y - 6. * scale;
-        }
-        let paused = matches!(c.phase, Phase::Paused(_));
-        let dim = if paused { 0.55 } else { 1. };
-        let color = v.color("digits").gamma_multiply(fade * dim);
-        let line = body.shrink2(vec2(14., 0.) * scale);
-        faces::counter(&p, &text, v.str("font"), 34. * scale, line, color);
-        if v.bool("progress") && c.phase != Phase::Ready {
-            let inset = 14. * scale;
-            let y = area.bottom() - 6. * scale;
-            let color = accent.gamma_multiply(dim);
-            faces::progress(
-                &p,
-                full.left() + inset,
-                full.right() - inset,
-                y,
-                c.fraction(now),
-                color,
-            );
-        }
+                left
+            }),
+            next: dash::rolled(to_next).filter(|_| running).map(|roll| {
+                (counter::trim_hours(duration_text(c.left(now) - to_next), short), roll)
+            }),
+            down: true,
+            fade: 1. - 0.95 * t,
+            dim: if matches!(c.phase, Phase::Paused(_)) { 0.55 } else { 1. },
+        };
+        skin.paint(&p, area, &reading);
         self.overlay(ui, cx, area, t, running, now);
         if running || c.fixed {
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            let wait = match skin.display {
+                Display::Reel if running => dash::next_frame(to_next).min(100),
+                _ => 100,
+            };
+            ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
         size
     }

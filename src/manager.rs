@@ -485,6 +485,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 shared.state_changed(ui.ctx());
             }
         }
+        templates(shared, ui, w, &cfg.copies[source], source, &values);
         for group in std::iter::once(window_settings()).chain(w.display_settings(&values)) {
             if m.id == "clock" && group.fields.iter().any(|f| f.key == "tone") {
                 continue;
@@ -493,11 +494,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             theme::card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 for f in &group.fields {
-                    if (f.key == "show_target" && !values.bool("caption"))
-                        || (f.key == "window.edge" && !values.bool("window.border"))
-                        || (matches!(f.key.as_str(), "second" | "motion")
-                            && !values.bool("seconds"))
-                    {
+                    if !relevant(&f.key, &values) {
                         continue;
                     }
                     ui.push_id((&m.id, source, &f.key), |ui| {
@@ -519,6 +516,108 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         }
         ui.add_space(18.);
     });
+}
+
+/// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
+fn relevant(key: &str, v: &Values) -> bool {
+    match key {
+        "window.edge" => v.bool("window.border"),
+        "second" | "motion" => v.bool("seconds"),
+        "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),
+        "digits_alt" => v.bool("two_tone"),
+        "panel" => v.str("display") == "reel",
+        "panel_alt" => v.bool("two_tone") && v.str("display") == "reel",
+        // Màn LCD tự vẽ chữ số. Đồng hồ thường không có mục "display".
+        "font" => v.str("display") != "lcd",
+        "progress_style" | "progress_grow" => v.bool("progress"),
+        "progress_size" => v.bool("progress") && v.str("progress_style") != "fill",
+        _ => true,
+    }
+}
+
+/// Lưới mẫu có sẵn, mỗi ô là ảnh thật của widget với mẫu đó.
+fn templates(
+    shared: &Shared,
+    ui: &mut Ui,
+    w: &dyn Widget,
+    item: &crate::config::CopyConfig,
+    source: &str,
+    values: &Values,
+) {
+    const GAP: f32 = 10.;
+    const COLUMNS: usize = 4;
+    let all = w.templates();
+    if all.is_empty() {
+        return;
+    }
+    let id = w.manifest().id;
+    let own = w.settings();
+    let groups = crate::widget::all_settings(w);
+    let options: Vec<_> = all
+        .iter()
+        .map(|template| {
+            let mut stored = item.values.clone();
+            template.apply(&own, &mut stored);
+            let mut look = Values::resolve(&groups, &stored);
+            look.set("item.name", item.name.clone());
+            (template, look.same(values), look)
+        })
+        .collect();
+    ui.add_space(12.);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t("Mẫu có sẵn")).font(theme::semibold(14.)).color(TEXT));
+        if !options.iter().any(|(_, same, _)| *same) {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(t("Đã tùy chỉnh")).size(12.).color(MUTED));
+            });
+        }
+    });
+    ui.add_space(2.);
+    let width = ((ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
+    for row in options.chunks(COLUMNS) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (template, selected, look) in row {
+                if template_card(ui, w, width, &template.name, *selected, look) {
+                    shared.edit(ui.ctx(), &id, |c| {
+                        if let Some(item) = c.copies.get_mut(source) {
+                            template.apply(&own, &mut item.values);
+                        }
+                    });
+                }
+            }
+        });
+    }
+}
+
+fn template_card(
+    ui: &mut Ui,
+    w: &dyn Widget,
+    width: f32,
+    name: &str,
+    selected: bool,
+    look: &Values,
+) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 100.), Sense::click());
+    let r = r.on_hover_cursor(theme::HAND);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    if !ui.is_rect_visible(rect) {
+        return r.clicked();
+    }
+    let active = r.hovered() || r.has_focus();
+    let line = match (selected, active) {
+        (true, _) => Stroke::new(1.5, TEXT),
+        (_, true) => Stroke::new(1., theme::white(90)),
+        _ => theme::hairline(),
+    };
+    ui.painter().rect(rect, theme::RADIUS, CARD, line, StrokeKind::Inside);
+    let art = Rect::from_min_size(rect.min + vec2(4., 4.), vec2(width - 8., 68.));
+    ui.painter().rect_filled(art, 5., Color32::from_gray(0x3A));
+    w.sample(ui, art.shrink(7.), look);
+    let at = pos2(rect.center().x, (art.bottom() + rect.bottom()) / 2.);
+    let color = if selected { TEXT } else { MUTED };
+    theme::text(ui.painter(), at, Align2::CENTER_CENTER, name, theme::semibold(12.), color);
+    r.clicked()
 }
 
 /// Xóa và đặt lại vị trí, xếp dọc ở góc trên phải của khung xem trước.

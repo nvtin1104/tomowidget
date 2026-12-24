@@ -1,7 +1,8 @@
 use crate::i18n::t;
 use crate::theme;
-use crate::widget::{FieldKind, SettingField, SettingGroup, Values};
+use crate::widget::{FieldKind, SettingField, SettingGroup, Template, Values};
 use eframe::egui::Color32;
+use serde_json::Value;
 
 pub fn schema(id: &str) -> Vec<SettingGroup> {
     if id != "clock" {
@@ -30,18 +31,167 @@ pub fn schema(id: &str) -> Vec<SettingGroup> {
     all
 }
 
+fn color(key: &str, label: &str, default: &str) -> SettingField {
+    let swatches = ["#DADADA", "#8F8F8F", "#5C5C5C", "#161616"].map(String::from).to_vec();
+    SettingField::new(key, label, FieldKind::Color(swatches), default)
+}
+
+fn slider(key: &str, label: &str, range: [f64; 3], default: f64) -> SettingField {
+    let [min, max, step] = range;
+    // Khoảng nhỏ là tỉ lệ, khoảng lớn là điểm.
+    let kind = FieldKind::Slider { min, max, step, percent: step < 1. };
+    SettingField::new(key, label, kind, default)
+}
+
+fn toggle(key: &str, label: &str, default: bool) -> SettingField {
+    SettingField::new(key, label, FieldKind::Toggle, default)
+}
+
+/// Đếm giờ và đếm ngược. Mặc định phải giữ đúng hình thức cũ của widget đã đặt.
+fn counter(countdown: bool) -> Vec<SettingGroup> {
+    use SettingField as F;
+    let look = vec![
+        F::choice(
+            "display",
+            t("Kiểu đếm"),
+            &[("text", t("Chữ số")), ("reel", t("Số cuộn")), ("lcd", "LCD")],
+        ),
+        slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
+        slider("pad", t("Lề trong"), [4., 40., 1.], 14.),
+        color("accent", t("Màu nhấn"), "#DADADA"),
+    ];
+    let mut digits = vec![
+        F::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS),
+        slider("weight", t("Độ đậm"), [300., 700., 20.], 340.),
+        slider("digit_size", t("Cỡ chữ số"), [0.6, 2., 0.05], 1.),
+        slider("spacing", t("Giãn chữ số"), [0., 0.3, 0.01], 0.),
+        color("digits", t("Màu chữ số"), "#DADADA"),
+        toggle("two_tone", t("Màu riêng cho phần cuối"), false),
+        color("digits_alt", t("Màu phần cuối"), "#8F8F8F"),
+        color("panel", t("Màu ô số"), "#161616"),
+        color("panel_alt", t("Màu ô phần cuối"), "#161616"),
+        slider("tail_size", t("Cỡ phần cuối"), [0.4, 1., 0.05], 1.),
+        F::choice("format", t("Định dạng"), &[("full", "00:05:00"), ("short", "05:00")]),
+        F::choice(
+            "separator",
+            t("Dấu ngăn"),
+            &[("colon", "05:00"), ("dot", "05·00"), ("space", "05 00")],
+        ),
+    ];
+    if !countdown {
+        digits.push(toggle("precision", t("Hiện phần trăm giây"), true));
+    }
+    let mut caption = vec![
+        toggle("caption", t("Hiện tên"), false),
+        F::choice("caption_side", t("Vị trí"), &[("bottom", t("Dưới")), ("top", t("Trên"))]),
+        slider("caption_size", t("Cỡ chữ"), [9., 24., 1.], 12.),
+        color("caption_color", t("Màu chữ"), "#8F8F8F"),
+    ];
+    if countdown {
+        caption.push(toggle("show_target", t("Kèm ngày đích"), true));
+    }
+    let label =
+        if countdown { t("Hiện tiến trình") } else { t("Hiện tiến trình mỗi phút") };
+    let mut progress = vec![
+        toggle("progress", label, countdown),
+        F::choice(
+            "progress_style",
+            t("Kiểu"),
+            &[("line", t("Thanh")), ("segments", t("Từng đoạn")), ("fill", t("Đổ nền"))],
+        ),
+        slider("progress_size", t("Độ dày"), [1., 14., 1.], 2.),
+    ];
+    if countdown {
+        progress.push(toggle("progress_grow", t("Đầy dần thay vì vơi dần"), false));
+    }
+    let mut all = vec![
+        SettingGroup::new(t("Giao diện"), look),
+        SettingGroup::new(t("Chữ số"), digits),
+        SettingGroup::new(t("Tên"), caption),
+        SettingGroup::new(t("Tiến trình"), progress),
+    ];
+    if countdown {
+        all.push(sound());
+    }
+    all
+}
+
+/// Mẫu có sẵn. Mỗi mẫu chỉ ghi những chỗ khác mặc định.
+pub fn templates(id: &str) -> Vec<Template> {
+    if id == "clock" {
+        return vec![];
+    }
+    let on = Value::from(true);
+    let off = Value::from(false);
+    let s = |text: &str| Value::from(text);
+    let n = |x: f64| Value::from(x);
+    let plain = [("window.border", off.clone()), ("window.blur", off.clone())];
+    vec![
+        Template::new(t("Mặc định"), []),
+        Template::new(
+            t("Công tơ mét"),
+            [
+                ("display", s("reel")),
+                ("weight", n(600.)),
+                ("digits", s("#F2F2F2")),
+                ("panel", s("#0A0A0A")),
+                ("two_tone", on.clone()),
+                ("digits_alt", s("#FFFFFF")),
+                ("panel_alt", s("#B3261E")),
+                ("window.background", s("#2A2A2A")),
+                ("window.opacity", n(0.95)),
+                ("progress", off.clone()),
+            ],
+        ),
+        Template::new(
+            t("LCD xe"),
+            plain.clone().into_iter().chain([
+                ("display", s("lcd")),
+                ("weight", n(500.)),
+                ("digits", s("#1C2419")),
+                ("accent", s("#1C2419")),
+                ("caption_color", s("#46523F")),
+                ("window.background", s("#AEBB9F")),
+                ("window.opacity", n(1.)),
+                ("window.radius", n(12.)),
+                ("progress", on.clone()),
+                ("progress_style", s("segments")),
+                ("progress_size", n(4.)),
+            ]),
+        ),
+        Template::new(
+            t("Đổ nền"),
+            plain.clone().into_iter().chain([
+                ("window.radius", n(18.)),
+                ("window.background", s("#232323")),
+                ("window.opacity", n(0.9)),
+                ("weight", n(500.)),
+                ("progress", on.clone()),
+                ("progress_style", s("fill")),
+            ]),
+        ),
+        Template::new(
+            t("Giấy"),
+            plain.into_iter().chain([
+                ("weight", n(600.)),
+                ("digits", s("#2B2622")),
+                ("accent", s("#C4472F")),
+                ("window.background", s("#F4EFE6")),
+                ("window.opacity", n(1.)),
+                ("window.radius", n(12.)),
+                ("caption_color", s("#7A7067")),
+                ("progress", on),
+                ("progress_size", n(3.)),
+            ]),
+        ),
+    ]
+}
+
 pub fn groups(face: &str) -> Vec<SettingGroup> {
     use SettingField as F;
-    let color = |key: &str, label: &str, default: &str| {
-        F::new(
-            key,
-            label,
-            FieldKind::Color(
-                ["#DADADA", "#8F8F8F", "#5C5C5C", "#161616"].map(String::from).to_vec(),
-            ),
-            default.to_owned(),
-        )
-    };
+    if matches!(face, "timer" | "countdown") {
+        return counter(face == "countdown");
+    }
     let analog = face == "analog";
     let mut style = vec![
         F::new(
@@ -53,21 +203,6 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
         color("accent", t("Màu nhấn"), "#DADADA"),
     ];
     let mut format = vec![];
-    if matches!(face, "timer" | "countdown") {
-        style.push(F::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS));
-        style.push(color("digits", t("Màu chữ số"), "#DADADA"));
-        let option = match face {
-            "timer" => F::new("precision", t("Hiện phần trăm giây"), FieldKind::Toggle, true),
-            _ => F::new("show_target", t("Kèm ngày đích"), FieldKind::Toggle, true),
-        };
-        style.push(option);
-        if face == "timer" {
-            return vec![SettingGroup::new(t("Giao diện"), style)];
-        }
-        style.push(F::new("caption", t("Hiện tên"), FieldKind::Toggle, false));
-        style.push(F::new("progress", t("Thanh tiến trình"), FieldKind::Toggle, true));
-        return vec![SettingGroup::new(t("Giao diện"), style), sound()];
-    }
     if analog {
         style.push(F::choice(
             "dial",

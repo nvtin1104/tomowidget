@@ -612,15 +612,18 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
         "analog" => (area.height() - 14.) / 150.,
         "date" => (area.height() - 14.) / 96.,
         "minimal" => (area.height() - 14.) / 72.,
-        _ if values.bool("caption") => (area.height() - 14.) / 86.,
-        _ => (area.height() - 14.) / 66.,
+        _ => f32::INFINITY,
     };
     let fit = if w.manifest().id == "clock" {
         max_scale * (area.height() - 40.) / (area.height() - 14.)
     } else {
         max_scale
     };
-    values.limit_scale(fit.min((area.width() - 28.) / 226.));
+    let fit = match w.natural_size(ui, &values) {
+        Some(size) => ((area.height() - 14.) / size.y).min((area.width() - 28.) / size.x),
+        None => fit.min((area.width() - 28.) / 226.),
+    };
+    values.limit_scale(fit);
     let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let rect = eframe::egui::Rect::from_center_size(area.center(), size);

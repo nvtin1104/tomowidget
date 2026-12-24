@@ -69,6 +69,37 @@ impl SettingGroup {
     }
 }
 
+/// Bộ giá trị giao diện có sẵn, chọn một lần bấm rồi chỉnh tiếp từng mục.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Template {
+    pub name: String,
+    /// Những chỗ khác mặc định.
+    pub values: BTreeMap<String, Value>,
+}
+
+/// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
+const KEPT_BY_TEMPLATES: [&str; 7] =
+    ["window.lock", "scale", "precision", "caption", "show_target", "tone", "volume"];
+
+impl Template {
+    pub fn new<'a>(name: &str, values: impl IntoIterator<Item = (&'a str, Value)>) -> Self {
+        let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        Self { name: name.into(), values }
+    }
+
+    /// Đưa mọi mục hình thức về mặc định rồi ghi giá trị của mẫu. `groups` là cài đặt riêng của
+    /// widget, chưa gồm nhóm cửa sổ.
+    pub fn apply(&self, groups: &[SettingGroup], stored: &mut BTreeMap<String, Value>) {
+        let window = window_settings();
+        for f in groups.iter().chain([&window]).flat_map(|g| &g.fields) {
+            if !KEPT_BY_TEMPLATES.contains(&f.key.as_str()) {
+                stored.remove(&f.key);
+            }
+        }
+        stored.extend(self.values.clone());
+    }
+}
+
 /// Nhóm cài đặt mà app cung cấp sẵn cho mọi widget.
 pub fn window_settings() -> SettingGroup {
     SettingGroup::new(
@@ -120,6 +151,16 @@ impl Values {
         if self.f32("scale") > max {
             self.0.insert("scale".into(), max.into());
         }
+    }
+    /// Hai bộ trông giống hệt nhau. Số nguyên và số thực bằng nhau được coi là một.
+    pub fn same(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().all(|(key, a)| {
+                other.0.get(key).is_some_and(|b| match (a.as_f64(), b.as_f64()) {
+                    (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+                    _ => a == b,
+                })
+            })
     }
     /// Thêm giá trị do app cấp, không nằm trong cài đặt.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
@@ -217,6 +258,16 @@ pub trait Widget: Send + Sync {
     fn tick(&self, values: &Values) -> Tick;
     fn display_settings(&self, _values: &Values) -> Vec<SettingGroup> {
         self.settings()
+    }
+    /// Các mẫu giao diện có sẵn, mẫu đầu là mặc định. Rỗng thì trang tùy chỉnh không hiện mục mẫu.
+    fn templates(&self) -> Vec<Template> {
+        vec![]
+    }
+    /// Ảnh thu nhỏ của widget với bộ giá trị `values`.
+    fn sample(&self, _ui: &Ui, _area: Rect, _values: &Values) {}
+    /// Cỡ tự nhiên ở tỉ lệ 1, để bản xem trước thu vừa khung. `None` thì app tự ước lượng.
+    fn natural_size(&self, _ui: &Ui, _values: &Values) -> Option<Vec2> {
+        None
     }
     /// Đang chạy, tạm dừng hoặc đã hết giờ.
     fn running(&self) -> bool {
