@@ -521,6 +521,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
 fn relevant(key: &str, v: &Values) -> bool {
     match key {
+        // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
+        "window.blur" => v.f32("window.radius") <= crate::platform::windows::MAX_BLUR_RADIUS,
         "window.edge" => v.bool("window.border"),
         "second" | "motion" => v.bool("seconds"),
         "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),

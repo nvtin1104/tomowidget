@@ -404,7 +404,8 @@ fn background(shared: &Shared, ctx: &Context) {
 #[derive(Default)]
 struct Placement {
     window: Option<Window>,
-    blur: Option<bool>,
+    /// Đang làm mờ hay không, cùng góc bo đã báo cho hệ thống.
+    blur: Option<(bool, f32)>,
     editing: bool,
 
     source: String,
@@ -435,18 +436,21 @@ impl Host {
             place.window = Window::find(&self.title);
             if let Some(w) = place.window {
                 w.make_tool_window();
-                w.round_corners();
+                w.remove_frame();
             }
             // Chưa đúng chỗ, đúng cỡ thì khoan hiện.
             ui.multiply_opacity(0.0);
             ctx.request_repaint();
         }
-        let blur = values.bool("window.blur");
+        let blur = (values.bool("window.blur"), values.f32("window.radius"));
         if let Some(w) = place.window
             && !first
             && place.blur != Some(blur)
         {
-            w.set_blur(blur);
+            let (on, radius) = blur;
+            // Không làm mờ thì phần ngoài góc bo vốn trong suốt, hệ thống khỏi cắt.
+            let fits = w.set_corners(if on { radius } else { 0. });
+            w.set_blur(on && fits);
             place.blur = Some(blur);
         }
 
@@ -597,11 +601,19 @@ fn free_rect(rect: PxRect, work: PxRect, occupied: &[PxRect]) -> PxRect {
 fn glass(ui: &Ui, v: &Values) {
     let fill = v.color("window.background").gamma_multiply(v.f32("window.opacity"));
     let line = if v.bool("window.border") {
-        eframe::egui::Stroke::new(1., v.color("window.edge").gamma_multiply(0.32))
+        // Bề dày tròn pixel, nếu không viền bị đẩy vào và hở một khe ở mép.
+        let scale = ui.ctx().pixels_per_point();
+        eframe::egui::Stroke::new(
+            scale.round().max(1.) / scale,
+            v.color("window.edge").gamma_multiply(0.32),
+        )
     } else {
         eframe::egui::Stroke::NONE
     };
-    ui.painter().rect(ui.max_rect(), v.f32("window.radius"), fill, line, StrokeKind::Inside);
+    // Vẽ nền riêng: vẽ chung thì egui thu nền vào trong viền, để hậu cảnh lộ qua viền mờ.
+    let (full, radius) = (ui.max_rect(), v.f32("window.radius"));
+    ui.painter().rect_filled(full, radius, fill);
+    ui.painter().rect_stroke(full, radius, line, StrokeKind::Inside);
 }
 
 /// Kích thước widget ở lần vẽ trước, dùng để căn giữa bản xem trước.

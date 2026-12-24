@@ -2,20 +2,23 @@
 
 use std::ffi::c_void;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-    MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_SYSMENU,
+    MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCCALCSIZE, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_SYSMENU,
 };
 use windows::core::{BOOL, PCWSTR, s, w};
 
@@ -117,6 +120,26 @@ pub fn cursor() -> Option<(i32, i32)> {
 #[derive(Clone, Copy)]
 pub struct Window(isize);
 
+/// Góc bo lớn nhất mà lớp làm mờ còn theo được.
+pub const MAX_BLUR_RADIUS: f32 = 8.;
+
+/// Vùng nội dung phủ kín cửa sổ. winit chừa một hàng pixel ở mép trên để hệ thống vẽ bóng, và
+/// egui không cho tắt; hàng đó hiện thành vạch đen trên cửa sổ trong suốt.
+unsafe extern "system" fn whole_client(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if message == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+    // SAFETY: chuyển nguyên tham số Windows đưa vào.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
 impl Window {
     pub fn find(title: &str) -> Option<Self> {
         let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
@@ -205,6 +228,46 @@ impl Window {
                 4,
             );
         }
+    }
+
+    /// Bỏ khung và bóng của hệ thống. Chúng luôn theo góc bo cố định của Windows nên lộ
+    /// ra ở góc widget, và để lại một vạch đen ở mép trên khi nền trong suốt.
+    pub fn remove_frame(self) {
+        let policy = DWMNCRP_DISABLED;
+        // SAFETY: con trỏ và kích thước khớp kiểu mà DWM yêu cầu.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_NCRENDERING_POLICY,
+                (&raw const policy).cast(),
+                4,
+            );
+            let _ = SetWindowSubclass(self.hwnd(), Some(whole_client), 1, 0);
+            // Để Windows tính lại vùng nội dung theo hàm vừa gắn.
+            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(self.hwnd(), None, 0, 0, 0, 0, flags);
+        }
+    }
+
+    /// Góc bo của hệ thống, thứ duy nhất cắt được lớp làm mờ. Windows chỉ có ba mức: 0, 4 và 8
+    /// điểm; chọn mức gần `radius` nhất. Trả về `false` nếu `radius` lớn hơn mọi mức.
+    pub fn set_corners(self, radius: f32) -> bool {
+        let corner = match radius {
+            r if r > MAX_BLUR_RADIUS => DWMWCP_DONOTROUND,
+            r if r >= 6. => DWMWCP_ROUND,
+            r if r >= 2. => DWMWCP_ROUNDSMALL,
+            _ => DWMWCP_DONOTROUND,
+        };
+        // SAFETY: con trỏ và kích thước khớp kiểu mà DWM yêu cầu. Windows 10 trả lỗi, bỏ qua được.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const corner).cast(),
+                4,
+            );
+        }
+        radius <= MAX_BLUR_RADIUS
     }
 
     /// Làm mờ hậu cảnh. Dùng API không có tài liệu vì backdrop chính thức của Windows 11
