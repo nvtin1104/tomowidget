@@ -1,11 +1,11 @@
-//! Hẹn giờ, báo thức và đếm ngược. Không đụng tới UI hay đồng hồ hệ thống:
+//! Bấm giờ, báo thức và đếm ngược. Không đụng tới UI hay đồng hồ hệ thống:
 //! thời điểm hiện tại luôn được truyền vào, nên test được.
 //!
-//! Hẹn giờ và báo lại dùng mốc tuyệt đối (ms Unix). Báo thức và đếm ngược dùng giờ địa phương,
+//! Bấm giờ và báo lại dùng mốc tuyệt đối (ms Unix). Báo thức và đếm ngược dùng giờ địa phương,
 //! nên "7:00" vẫn là 7:00 khi đổi múi giờ.
 
 use jiff::civil::DateTime;
-use jiff::{ToSpan, ZonedDateTime};
+use jiff::{SignedDuration, ToSpan, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 const MINUTE: i64 = 60_000;
@@ -28,6 +28,7 @@ impl Now {
     }
 }
 
+/// Hẹn giờ của các bản cấu hình cũ. Chỉ còn để đọc và chuyển thành đếm ngược.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Timer {
     #[default]
@@ -42,6 +43,30 @@ pub enum Timer {
     },
 }
 
+impl Timer {
+    fn is_idle(&self) -> bool {
+        *self == Self::Idle
+    }
+
+    pub fn into_countdown(self, name: &str, now: Now) -> Option<Countdown> {
+        let (left, total, phase) = match self {
+            Self::Idle => return None,
+            Self::Running { end, total } => (end - now.ms, total, Phase::Running),
+            Self::Paused { left, total } => (left, total, Phase::Paused(now.local)),
+        };
+        let target = now.local.checked_add(SignedDuration::from_millis(left)).ok()?;
+        let start = target.checked_sub(SignedDuration::from_millis(total)).ok()?;
+        Some(Countdown { phase, name: name.into(), start, target })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlarmSound {
+    pub tone: String,
+    /// Phần trăm.
+    pub volume: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alarm {
     pub hour: i8,
@@ -51,13 +76,16 @@ pub struct Alarm {
     pub label: String,
     /// Lần báo kế tiếp; `None` là đang tắt.
     pub next: Option<DateTime>,
+    /// `None` là theo âm mặc định.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<AlarmSound>,
 }
 
 impl Alarm {
     pub fn new(hour: i8, minute: i8, days: [bool; 7], label: &str, now: Now) -> Self {
         let label = label.trim();
         let label = if label.is_empty() { "Báo thức" } else { label };
-        let mut a = Self { hour, minute, days, label: label.into(), next: None };
+        let mut a = Self { hour, minute, days, label: label.into(), next: None, sound: None };
         a.next = a.next_after(now.local);
         a
     }
@@ -94,9 +122,26 @@ pub enum Phase {
     Ready,
     #[default]
     Running,
+    /// Tạm dừng từ thời điểm này.
+    Paused(DateTime),
     Done,
 }
 impl Countdown {
+    /// Khi chạy tiếp, dời cả hai mốc theo thời gian đã dừng để thanh tiến trình không nhảy.
+    pub fn toggle_pause(&mut self, now: Now) {
+        match self.phase {
+            Phase::Running => self.phase = Phase::Paused(now.local),
+            Phase::Paused(since) => {
+                let gap = since.duration_until(now.local);
+                if let (Ok(start), Ok(target)) =
+                    (self.start.checked_add(gap), self.target.checked_add(gap))
+                {
+                    (self.start, self.target, self.phase) = (start, target, Phase::Running);
+                }
+            }
+            Phase::Ready | Phase::Done => {}
+        }
+    }
     pub fn start_again(&mut self, now: Now) {
         let duration = self.start.duration_until(self.target);
         if let Ok(end) = now.local.checked_add(duration) {
@@ -110,6 +155,7 @@ impl Countdown {
             Phase::Done => 0,
             Phase::Ready => millis_between(self.start, self.target),
             Phase::Running => millis_between(now.local, self.target).max(0),
+            Phase::Paused(since) => millis_between(since, self.target).max(0),
         }
     }
     pub fn fraction(&self, now: Now) -> f32 {
@@ -132,12 +178,16 @@ fn read_countdowns<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Countdo
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snooze {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<AlarmSound>,
     pub at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ring {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<AlarmSound>,
     since: i64,
 }
 
@@ -145,6 +195,7 @@ pub struct Ring {
 #[serde(default)]
 pub struct Engine {
     pub stopwatch: Stopwatch,
+    #[serde(skip_serializing_if = "Timer::is_idle")]
     pub timer: Timer,
     pub alarms: Vec<Alarm>,
     #[serde(alias = "countdown", deserialize_with = "read_countdowns")]
@@ -183,43 +234,16 @@ fn stopwatch_excludes_paused_time() {
     assert_eq!(timer.elapsed(6500), 1500);
 }
 
-/// Dòng trạng thái: nhãn, thời gian còn lại và phần còn lại (0..=1).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Status {
-    pub label: String,
-    pub left: i64,
-    pub fraction: f32,
-    pub paused: bool,
-}
-
 impl Engine {
-    pub fn start_timer(&mut self, total: i64, now: Now) {
-        self.timer = Timer::Running { end: now.ms + total, total };
-    }
-
-    pub fn toggle_pause(&mut self, now: Now) {
-        self.timer = match self.timer {
-            Timer::Running { end, total } => Timer::Paused { left: (end - now.ms).max(0), total },
-            Timer::Paused { left, total } => Timer::Running { end: now.ms + left, total },
-            Timer::Idle => Timer::Idle,
-        };
-    }
-
     /// Báo mọi thứ đã tới giờ. Trả về `true` nếu có gì thay đổi.
     pub fn tick(&mut self, now: Now) -> bool {
-        let mut due: Vec<(String, i64)> = Vec::new();
+        let mut due: Vec<(String, Option<AlarmSound>, i64)> = Vec::new();
 
-        if let Timer::Running { end, .. } = self.timer
-            && end <= now.ms
-        {
-            self.timer = Timer::Idle;
-            due.push(("Hết giờ hẹn".into(), now.ms - end));
-        }
         for a in &mut self.alarms {
             if let Some(at) = a.next
                 && at <= now.local
             {
-                due.push((a.label.clone(), millis_between(at, now.local)));
+                due.push((a.label.clone(), a.sound.clone(), millis_between(at, now.local)));
                 a.next = if a.repeats() { a.next_after(now.local) } else { None };
             }
         }
@@ -233,17 +257,17 @@ impl Engine {
         self.snoozed.retain(|s| {
             let waiting = s.at > now.ms;
             if !waiting {
-                due.push((s.label.clone(), now.ms - s.at));
+                due.push((s.label.clone(), s.sound.clone(), now.ms - s.at));
             }
             waiting
         });
 
         let mut changed = finished || !due.is_empty();
-        for (label, late) in due {
+        for (label, sound, late) in due {
             if late > MAX_LATE {
                 self.missed.push(label);
             } else {
-                self.ringing.push(Ring { label, since: now.ms });
+                self.ringing.push(Ring { label, sound, since: now.ms });
             }
         }
         let missed = &mut self.missed;
@@ -274,12 +298,17 @@ impl Engine {
         changed
     }
 
-    pub fn sounding(&self, now: Now) -> bool {
-        !self.ringing.is_empty()
-            || self.countdowns.iter().any(|c| {
-                c.phase == Phase::Done
-                    && (0..RING_LIMIT).contains(&millis_between(c.target, now.local))
-            })
+    /// Âm cần phát lúc này. Báo thức im lặng không chặn âm của báo thức khác đang reo.
+    pub fn sound(&self, now: Now, fallback: &AlarmSound) -> Option<AlarmSound> {
+        let countdown = self.countdowns.iter().any(|c| {
+            c.phase == Phase::Done && (0..RING_LIMIT).contains(&millis_between(c.target, now.local))
+        });
+        self.ringing
+            .iter()
+            .map(|r| r.sound.as_ref().unwrap_or(fallback))
+            .chain(countdown.then_some(fallback))
+            .find(|s| s.tone != crate::sound::OFF)
+            .cloned()
     }
     pub fn dismiss(&mut self) {
         self.ringing.clear();
@@ -288,38 +317,29 @@ impl Engine {
 
     pub fn snooze(&mut self, now: Now) {
         let at = now.ms + SNOOZE_MINUTES * MINUTE;
-        self.snoozed.extend(self.ringing.drain(..).map(|r| Snooze { label: r.label, at }));
-    }
-
-    /// Thứ đáng hiện nhất trên mặt đồng hồ.
-    pub fn status(&self, now: Now) -> Option<Status> {
-        let of = |label: &str, left: i64, total: i64, paused| Status {
-            label: label.into(),
-            left: left.max(0),
-            fraction: (left as f32 / total.max(1) as f32).clamp(0.0, 1.0),
-            paused,
-        };
-        match self.timer {
-            Timer::Running { end, total } => {
-                return Some(of("Hẹn giờ", end - now.ms, total, false));
-            }
-            Timer::Paused { left, total } => return Some(of("Tạm dừng", left, total, true)),
-            Timer::Idle => {}
-        }
-        if let Some(s) = self.snoozed.iter().min_by_key(|s| s.at) {
-            return Some(of("Báo lại", s.at - now.ms, SNOOZE_MINUTES * MINUTE, false));
-        }
-        self.countdowns.iter().filter(|c| c.phase == Phase::Running).min_by_key(|c| c.target).map(
-            |c| {
-                let left = millis_between(now.local, c.target);
-                of(&c.name, left, millis_between(c.start, c.target), false)
-            },
-        )
+        self.snoozed.extend(self.ringing.drain(..).map(|r| Snooze {
+            label: r.label,
+            sound: r.sound,
+            at,
+        }));
     }
 }
 
 fn millis_between(from: DateTime, to: DateTime) -> i64 {
     i64::try_from(from.duration_until(to).as_millis()).unwrap_or(i64::MAX)
+}
+
+/// "Reo sau 1 ngày 2 giờ 5 phút", làm tròn lên phút.
+pub fn until_text(now: DateTime, at: DateTime) -> String {
+    let minutes = (millis_between(now, at).max(0) + MINUTE - 1) / MINUTE;
+    let mut out = "Reo sau".to_owned();
+    for (n, unit) in [(minutes / 1440, "ngày"), (minutes / 60 % 24, "giờ"), (minutes % 60, "phút")]
+    {
+        if n > 0 || (minutes == 0 && unit == "phút") {
+            out.push_str(&format!(" {n} {unit}"));
+        }
+    }
+    out
 }
 
 pub fn duration_text(ms: i64) -> String {
@@ -340,6 +360,43 @@ mod tests {
 
     fn labels(e: &Engine) -> Vec<&str> {
         e.ringing.iter().map(|r| r.label.as_str()).collect()
+    }
+
+    fn tone(name: &str) -> AlarmSound {
+        AlarmSound { tone: name.into(), volume: 50 }
+    }
+
+    fn sounding(e: &Engine, now: Now) -> bool {
+        e.sound(now, &tone("chime")).is_some()
+    }
+
+    #[test]
+    fn each_alarm_keeps_its_own_sound_through_snooze() {
+        let mut e = Engine::default();
+        let now = at(23, 8, 0, 0);
+        for (label, sound) in [("Im", Some(tone("off"))), ("Gà", Some(tone("file:gà.mp3")))] {
+            let alarm = Alarm::new(8, 0, ONCE, label, at(23, 7, 0, 0));
+            e.alarms.push(Alarm { sound, ..alarm });
+        }
+        e.tick(now);
+        assert_eq!(e.sound(now, &tone("chime")), Some(tone("file:gà.mp3")));
+        e.snooze(now);
+        assert_eq!(e.sound(now, &tone("chime")), None);
+        let later = at(23, 8, 5, 0);
+        e = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        e.tick(later);
+        assert_eq!(e.sound(later, &tone("chime")), Some(tone("file:gà.mp3")));
+        e.ringing.truncate(1);
+        assert_eq!(e.sound(later, &tone("chime")), None);
+        e.ringing[0].sound = None;
+        assert_eq!(e.sound(later, &tone("pulse")), Some(tone("pulse")));
+    }
+
+    #[test]
+    fn until_text_rounds_up_and_skips_zero_units() {
+        let text = |a: Now, b: Now| until_text(a.local, b.local);
+        assert_eq!(text(at(23, 7, 0, 30), at(23, 7, 1, 0)), "Reo sau 1 phút");
+        assert_eq!(text(at(23, 7, 0, 0), at(24, 9, 0, 0)), "Reo sau 1 ngày 2 giờ");
     }
 
     const ONCE: [bool; 7] = [false; 7];
@@ -391,23 +448,30 @@ mod tests {
     }
 
     #[test]
-    fn timer_pauses_and_resumes_without_drift() {
-        let mut e = Engine::default();
-        e.start_timer(10_000, at(23, 8, 0, 0));
-        e.toggle_pause(at(23, 8, 0, 4));
-        assert!(!e.tick(at(23, 9, 0, 0)));
-        assert_eq!(e.status(at(23, 9, 0, 0)).unwrap().left, 6_000);
-        e.toggle_pause(at(23, 9, 0, 0));
+    fn countdown_pauses_and_resumes_without_drift() {
+        let old = Timer::Running { end: at(23, 8, 0, 10).ms, total: 10_000 };
+        let c = old.into_countdown("Trà", at(23, 8, 0, 0)).unwrap();
+        let mut e = Engine { countdowns: vec![c], ..Default::default() };
+        e.countdowns[0].toggle_pause(at(23, 8, 0, 4));
+        let later = at(23, 9, 0, 0);
+        assert!(!e.tick(later));
+        assert_eq!(e.countdowns[0].left(later), 6_000);
+        assert!((e.countdowns[0].fraction(later) - 0.6).abs() < 1e-6);
+        e = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        e.countdowns[0].toggle_pause(later);
+        assert!((e.countdowns[0].fraction(later) - 0.6).abs() < 1e-6);
         assert!(!e.tick(at(23, 9, 0, 5)));
         assert!(e.tick(at(23, 9, 0, 6)));
-        assert_eq!(labels(&e), ["Hết giờ hẹn"]);
-        assert_eq!(e.timer, Timer::Idle);
+        assert_eq!(e.countdowns[0].phase, Phase::Done);
+
+        let paused = Timer::Paused { left: 42_000, total: 60_000 };
+        assert_eq!(paused.into_countdown("", later).unwrap().left(at(23, 10, 0, 0)), 42_000);
     }
 
     #[test]
     fn snooze_rings_again() {
         let mut e = Engine::default();
-        e.start_timer(1_000, at(23, 8, 0, 0));
+        e.alarms.push(Alarm::new(8, 0, ONCE, "Họp", at(23, 7, 0, 0)));
         e.tick(at(23, 8, 0, 1));
         e.snooze(at(23, 8, 0, 1));
         assert!(e.ringing.is_empty());
@@ -430,24 +494,24 @@ mod tests {
     #[test]
     fn unattended_ring_stops_and_is_recorded() {
         let mut e = Engine::default();
-        e.start_timer(1_000, at(23, 8, 0, 0));
+        e.alarms.push(Alarm::new(8, 0, ONCE, "Họp", at(23, 7, 0, 0)));
         e.tick(at(23, 8, 0, 1));
         assert!(!e.tick(at(23, 8, 5, 0)));
         assert!(e.tick(at(23, 8, 5, 1)));
         assert!(e.ringing.is_empty());
-        assert_eq!(e.missed, ["Hết giờ hẹn"]);
+        assert_eq!(e.missed, ["Họp"]);
     }
 
     #[test]
     fn running_state_survives_restart() {
         let mut e = Engine::default();
-        e.start_timer(60_000, at(23, 8, 0, 0));
+        e.stopwatch.toggle(at(23, 8, 0, 0).ms);
         e.alarms.push(Alarm::new(9, 0, ONCE, "A", at(23, 8, 0, 0)));
         let json = serde_json::to_string(&e).unwrap();
         let mut back: Engine = serde_json::from_str(&json).unwrap();
         assert_eq!(back, e);
-        assert_eq!(back.status(at(23, 8, 0, 30)).unwrap().left, 30_000);
-        assert!(back.tick(at(23, 8, 1, 0)));
+        assert_eq!(back.stopwatch.elapsed(at(23, 8, 0, 30).ms), 30_000);
+        assert!(back.tick(at(23, 9, 0, 0)));
     }
 
     #[test]
@@ -459,16 +523,16 @@ mod tests {
             target: at(25, 0, 0, 0).local,
         };
         let mut e = Engine { countdowns: vec![countdown], ..Default::default() };
-        let s = e.status(at(24, 0, 0, 0)).unwrap();
-        assert!((s.fraction - 0.5).abs() < 1e-6);
-        assert_eq!(duration_text(s.left), "24:00:00");
+        let half = at(24, 0, 0, 0);
+        assert!((e.countdowns[0].fraction(half) - 0.5).abs() < 1e-6);
+        assert_eq!(duration_text(e.countdowns[0].left(half)), "24:00:00");
         assert!(e.tick(at(25, 0, 0, 0)));
-        assert!(e.sounding(at(25, 0, 0, 0)));
+        assert!(sounding(&e, at(25, 0, 0, 0)));
         assert!(!e.tick(at(25, 0, 0, 1)));
         assert_eq!(e.countdowns[0].phase, Phase::Done);
         e.countdowns[0].start_again(at(25, 1, 0, 0));
         assert_eq!(e.countdowns[0].target, at(27, 1, 0, 0).local);
-        assert!(!e.sounding(at(25, 1, 0, 1)));
+        assert!(!sounding(&e, at(25, 1, 0, 1)));
     }
 
     #[test]
@@ -495,10 +559,10 @@ mod tests {
         assert_eq!(e.countdowns[0].phase, Phase::Done);
         assert_eq!(e.countdowns[1].left(now), 4000);
         assert_eq!(e.countdowns[2].left(now), 5000);
-        assert!(e.sounding(now));
+        assert!(sounding(&e, now));
         e.countdowns[0].start_again(now);
         assert_eq!(e.countdowns[0].left(now), 5000);
-        assert!(!e.sounding(now));
+        assert!(!sounding(&e, now));
         assert_eq!(e, serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap());
     }
     #[test]

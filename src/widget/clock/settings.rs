@@ -3,21 +3,6 @@ use crate::widget::{FieldKind, SettingField, SettingGroup, Values};
 use eframe::egui::Color32;
 
 pub fn schema(id: &str) -> Vec<SettingGroup> {
-    if id == "timer" {
-        let mut fields = groups("timer");
-        fields[0].fields.push(SettingField::new(
-            "show_target",
-            "Hiện ngày đích",
-            FieldKind::Toggle,
-            true,
-        ));
-        fields[0].fields.push(SettingField::choice(
-            "mode",
-            "Chế độ",
-            &[("timer", "Đếm giờ"), ("countdown", "Đếm ngược")],
-        ));
-        return fields;
-    }
     if id != "clock" {
         return groups(id);
     }
@@ -70,15 +55,16 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     if matches!(face, "timer" | "countdown") {
         style.push(F::choice("font", "Phông chữ số", theme::DIGIT_FONTS));
         style.push(color("digits", "Màu chữ số", "#DADADA"));
-        style.push(F::new("caption", "Hiện nhãn", FieldKind::Toggle, true));
         let option = match face {
             "timer" => F::new("precision", "Hiện phần trăm giây", FieldKind::Toggle, true),
             _ => F::new("show_target", "Hiện ngày đích", FieldKind::Toggle, true),
         };
         style.push(option);
-        {
-            style.push(F::new("progress", "Thanh tiến trình", FieldKind::Toggle, true));
+        if face == "timer" {
+            return vec![SettingGroup::new("Giao diện", style)];
         }
+        style.push(F::new("caption", "Hiện nhãn", FieldKind::Toggle, true));
+        style.push(F::new("progress", "Thanh tiến trình", FieldKind::Toggle, true));
         return vec![SettingGroup::new("Giao diện", style), sound()];
     }
     if analog {
@@ -129,11 +115,7 @@ fn sound() -> SettingGroup {
     SettingGroup::new(
         "Âm báo",
         vec![
-            SettingField::choice(
-                "tone",
-                "Kiểu",
-                &[("chime", "Chuông"), ("pulse", "Nhịp"), ("off", "Im lặng")],
-            ),
+            SettingField::new("tone", "Kiểu", FieldKind::Tone, crate::sound::DEFAULT),
             SettingField::new(
                 "volume",
                 "Âm lượng",

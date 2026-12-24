@@ -196,6 +196,64 @@ pub fn primary(ui: &mut Ui, label: &str, accent: Color32) -> Response {
     ui.add(button)
 }
 
+/// Nút phụ có nền đặc, dùng khi nằm trên hình.
+pub fn solid_button(label: &str) -> egui::Button<'_> {
+    egui::Button::new(label).fill(CARD)
+}
+
+/// Khối thông báo khi chưa có gì, căn giữa trong `rect`.
+pub fn empty(ui: &Ui, rect: Rect, icon: Icon, title: &str, hint: &str) {
+    let p = ui.painter();
+    let c = rect.center() - vec2(0., 34.);
+    p.circle(c, 24., CARD, hairline());
+    draw_icon(p, c, 10., icon, MUTED);
+    let at = c + vec2(0., 36.);
+    let title = text(p, at, Align2::CENTER_TOP, title, semibold(13.5), TEXT);
+    let mut job = egui::text::LayoutJob::simple(
+        hint.to_owned(),
+        body(12.),
+        MUTED,
+        (rect.width() - 24.).min(300.),
+    );
+    job.halign = egui::Align::Center;
+    p.galley(pos2(at.x, title.bottom() + 4.), p.layout_job(job), MUTED);
+}
+
+/// Thanh trượt kèm ô số. Trả về `true` khi giá trị thực sự đổi.
+pub fn slider(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+    percent: bool,
+) -> bool {
+    let before = *value;
+    let mut slider = egui::Slider::new(value, range).step_by(step);
+    if percent {
+        slider = slider
+            .custom_formatter(|n, _| format!("{:.0}%", n * 100.0))
+            .custom_parser(|s| s.trim_end_matches('%').trim().parse().ok().map(|n: f64| n / 100.0));
+    }
+    let width = (ui.available_width() - 8.).clamp(166., 310.);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(vec2(width, 26.), layout, |ui| {
+        ui.spacing_mut().slider_width = width - 65.;
+        ui.spacing_mut().interact_size.y = 21.;
+        let visuals = ui.visuals_mut();
+        visuals.selection.bg_fill = ACCENT;
+        visuals.widgets.inactive.bg_fill = SELECTED;
+        visuals.widgets.inactive.fg_stroke = Stroke::new(3., ACCENT);
+        visuals.widgets.hovered.bg_fill = ACCENT;
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, TEXT);
+        visuals.widgets.active.bg_fill = ACCENT;
+        visuals.widgets.active.fg_stroke = Stroke::new(2., TEXT);
+        ui.add(slider);
+    });
+    // So giá trị thay vì tin changed(): slider làm tròn theo bước nên hay báo đổi giả.
+    *value = (*value * 1000.0).round() / 1000.0;
+    *value != before
+}
+
 fn focus_ring(ui: &Ui, r: &Response) {
     if r.has_focus() {
         let ring = Stroke::new(1.0, white(150));
@@ -231,6 +289,9 @@ pub enum Icon {
     Play,
     Pause,
     Reset,
+    Stop,
+    Next,
+    Back,
     Trash,
 }
 
@@ -323,6 +384,11 @@ pub fn draw_icon(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32) {
             arc(0.0, 0.0, 0.8, -0.3 * PI, 1.35 * PI);
             line(&[(-0.95, -0.95), (-0.42, -0.72), (-0.6, -0.15)]);
         }
+        Icon::Stop => {
+            p.rect_filled(Rect::from_center_size(c, Vec2::splat(r * 1.4)), 1.5, color);
+        }
+        Icon::Next => line(&[(-0.4, -0.85), (0.45, 0.0), (-0.4, 0.85)]),
+        Icon::Back => line(&[(0.4, -0.85), (-0.45, 0.0), (0.4, 0.85)]),
         Icon::Trash => {
             line(&[(-0.8, -0.6), (0.8, -0.6)]);
             line(&[(-0.3, -0.6), (-0.3, -0.95), (0.3, -0.95), (0.3, -0.6)]);

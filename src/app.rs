@@ -106,6 +106,12 @@ impl Shared {
         self.repaint(ctx);
     }
 
+    pub fn set_shared(&self, ctx: &Context, id: &str, key: &str, value: serde_json::Value) {
+        self.edit(ctx, id, |c| {
+            c.shared.values.insert(key.to_owned(), value);
+        });
+    }
+
     fn shown_on(&self, id: &str) -> Vec<(String, Monitor)> {
         let all = self.monitors();
         let main = all.iter().find(|m| m.primary).or(all.first());
@@ -123,15 +129,6 @@ impl Shared {
         self.edit(ctx, id, |c| {
             if let Some(item) = c.copies.get_mut(source) {
                 item.visible = on
-            }
-        });
-    }
-    pub fn switch_mode(&self, ctx: &Context, w: &dyn Widget, key: &str) {
-        let mode = if self.values(w, key).str("mode") == "timer" { "countdown" } else { "timer" };
-        self.instance(w, key).pause_mode();
-        self.edit(ctx, "timer", |c| {
-            if let Some(item) = c.copies.get_mut(key) {
-                item.values.insert("mode".into(), mode.into());
             }
         });
     }
@@ -437,7 +434,6 @@ impl Host {
         let size = self.widget.ui(ui, &mut cx);
         for action in cx.actions {
             match action {
-                Action::SwitchMode => self.shared.switch_mode(&ctx, &*self.widget, &self.source),
                 Action::HideCopy => self.shared.set_copy(&ctx, &id, &self.source, false),
                 Action::OpenSettings => {
                     *lock(&self.shared.focus) = Some((id.clone(), self.source.clone()));
@@ -446,6 +442,9 @@ impl Host {
                 }
                 Action::StateChanged => {
                     self.shared.state_changed(&ctx);
+                }
+                Action::SetShared(key, value) => {
+                    self.shared.set_shared(&ctx, &id, key, value);
                 }
             }
         }
@@ -590,6 +589,7 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
         "analog" => (area.height() - 14.) / 150.,
         "date" => (area.height() - 14.) / 96.,
         "minimal" => (area.height() - 14.) / 72.,
+        _ if w.manifest().id == "timer" => (area.height() - 14.) / 66.,
         _ => (area.height() - 14.) / 94.,
     };
     let fit = if w.manifest().id == "clock" {
@@ -597,14 +597,9 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
     } else {
         max_scale
     };
-    values.limit_scale(fit.min(
-        (area.width() - 28.)
-            / if w.manifest().id == "timer" && values.str("mode") == "countdown" {
-                290.
-            } else {
-                226.
-            },
-    ));
+    values.limit_scale(
+        fit.min((area.width() - 28.) / if w.manifest().id == "countdown" { 290. } else { 226. }),
+    );
     let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let rect = eframe::egui::Rect::from_center_size(area.center(), size);
@@ -642,7 +637,7 @@ mod tests {
         let ctx = Context::default();
         let path = std::env::temp_dir().join(format!("tomo-global-{}.json", std::process::id()));
         let shared = Shared::new(Config::default(), path.clone(), vec![monitor("A", true)]);
-        let w = &*shared.widgets[1];
+        let w = &*shared.widgets[0];
         let mut key = String::new();
         shared.edit(&ctx, "clock", |c| key = c.add(Default::default(), "Đồng hồ"));
         let clock = shared.instance(w, &key);
@@ -669,7 +664,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("tomo-list-{}.json", std::process::id()));
         let screens = vec![monitor("A", true), monitor("B", false)];
         let shared = Shared::new(Config::default(), path.clone(), screens.clone());
-        let w = &*shared.widgets[0];
+        let w = &*shared.widgets[2];
         let mut keys = vec![];
         shared.edit(&ctx, "timer", |c| {
             for _ in 0..2 {
@@ -684,11 +679,7 @@ mod tests {
         shared
             .instance(w, a)
             .load_state(&serde_json::json!({"stopwatch":{"started":1,"accumulated":3}}));
-        shared.switch_mode(&ctx, w, a);
-        assert_eq!(shared.values(w, a).str("mode"), "countdown");
-        assert_eq!(shared.values(w, b).str("mode"), "timer");
         let state = shared.instance(w, a).save_state();
-        assert!(state["stopwatch"]["started"].is_null());
         assert_ne!(state, shared.instance(w, b).save_state());
         shared.edit(&ctx, "timer", |c| c.copies.get_mut(a).unwrap().screen = "B".into());
         lock(&shared.monitors).pop();
@@ -705,14 +696,14 @@ mod tests {
     fn hidden_items_still_ring() {
         let ctx = Context::default();
         let shared = Shared::new(Config::default(), PathBuf::new(), vec![monitor("A", true)]);
-        let w = &*shared.widgets[0];
+        let w = &*shared.widgets[1];
         let mut key = String::new();
-        shared.edit(&ctx, "timer", |c| key = c.add(Default::default(), "Đếm ngược"));
+        shared.edit(&ctx, "countdown", |c| key = c.add(Default::default(), "Đếm ngược"));
         shared
             .instance(w, &key)
-            .load_state(&serde_json::json!({"timer":{"Running":{"end":1,"total":1}}}));
-        assert!(shared.shown_on("timer").is_empty());
-        assert_eq!(shared.tick_sources("timer"), [key.clone()]);
+            .load_state(&serde_json::json!({"countdowns":[{"name":"A","start":"2026-01-01T00:00:00","target":"2026-01-01T00:01:00"}]}));
+        assert!(shared.shown_on("countdown").is_empty());
+        assert_eq!(shared.tick_sources("countdown"), [key.clone()]);
         let tick = shared.instance(w, &key).tick(&shared.values(w, &key));
         assert!(tick.changed);
     }
@@ -791,7 +782,7 @@ mod tests {
             assert!(texts.iter().any(|(t, _)| t == expected), "{click}: {texts:?}");
         }
         assert_eq!(app.shared.widget_config("clock").copies.len(), 1);
-        assert!(app.shared.widget_config("timer").copies.is_empty());
+        assert!(app.shared.widget_config("countdown").copies.is_empty());
 
         // Tắt báo thức thì tab biến mất và trang đang mở không bị trống.
         app.shared.edit(&ctx, "clock", |c| {
@@ -880,14 +871,10 @@ mod tests {
             start_hidden: false,
             _tray: None,
         };
-        app.shared.edit(&ctx, "timer", |c| {
-            c.copies
-                .entry("A".into())
-                .or_default()
-                .values
-                .insert("mode".into(), "countdown".into());
+        app.shared.edit(&ctx, "countdown", |c| {
+            c.copies.entry("A".into()).or_default();
         });
-        *lock(&app.shared.focus) = Some(("timer".into(), "A".into()));
+        *lock(&app.shared.focus) = Some(("countdown".into(), "A".into()));
         let mut draw = |events| {
             let mut frame = ctx.run_ui(
                 RawInput {
@@ -925,7 +912,7 @@ mod tests {
                 ]);
             }
             let shapes = draw(vec![]);
-            assert!(shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==if expected{"Đang hiện"}else{"Đang tắt"})),"{name}");
+            assert!(shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==if expected{"Đang hoạt động"}else{"Đã ẩn"})),"{name}");
         }
     }
 
@@ -946,7 +933,7 @@ mod tests {
             start_hidden: false,
             _tray: None,
         };
-        for (id, expected) in [("clock", "Mặt đồng hồ"), ("timer", "Bấm giờ")] {
+        for (id, expected) in [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại")] {
             let mut key = String::new();
             app.shared.edit(&ctx, id, |c| key = c.add(Default::default(), "Kiểm tra"));
             *lock(&app.shared.focus) = Some((id.into(), key));

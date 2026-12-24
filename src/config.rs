@@ -14,7 +14,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 5, widgets: BTreeMap::new() }
+        Self { version: 7, widgets: BTreeMap::new() }
     }
 }
 
@@ -197,7 +197,7 @@ impl WidgetConfig {
 
 fn item_lists(mut old: Config) -> io::Result<Config> {
     use crate::widget::clock::engine::Engine;
-    let mut out = Config::default();
+    let mut out = Config { version: 5, ..Default::default() };
     let mut alarms = Engine::default();
     for (kind, label) in [("clock", "Đồng hồ"), ("timer", "Đếm giờ"), ("countdown", "Đếm ngược")]
     {
@@ -260,6 +260,95 @@ fn item_lists(mut old: Config) -> io::Result<Config> {
     Ok(out)
 }
 
+// Bản 5 để đếm giờ và đếm ngược chung một widget, phân biệt bằng `mode`.
+// Mục có dữ liệu ở cả hai chế độ được tách đôi; phần không hiển thị thành mục ẩn.
+fn split_timers(mut config: Config) -> io::Result<Config> {
+    use crate::widget::clock::engine::{Engine, Stopwatch, Timer};
+    config.version = 6;
+    let Some(old) = config.widgets.remove("timer") else { return Ok(config) };
+    let empty =
+        || WidgetConfig { shared: old.shared.clone(), serial: old.serial, ..Default::default() };
+    let (mut timers, mut countdowns) = (empty(), empty());
+    for (key, mut item) in old.copies {
+        let is_countdown = item.values.remove("mode").is_some_and(|m| m == "countdown");
+        let mut main: Engine = if item.state.is_null() {
+            Engine::default()
+        } else {
+            serde_json::from_value(item.state.clone())?
+        };
+        let mut other = Engine::default();
+        let (group, other_group, name) = if is_countdown {
+            std::mem::swap(&mut main.timer, &mut other.timer);
+            std::mem::swap(&mut main.stopwatch, &mut other.stopwatch);
+            (&mut countdowns, &mut timers, "Đếm giờ".to_owned())
+        } else {
+            std::mem::swap(&mut main.countdowns, &mut other.countdowns);
+            let name = other.countdowns.first().map(|c| c.name.clone()).unwrap_or_default();
+            (&mut timers, &mut countdowns, name)
+        };
+        if other.timer != Timer::Idle
+            || other.stopwatch != Stopwatch::default()
+            || !other.countdowns.is_empty()
+        {
+            let state = serde_json::to_value(other)?;
+            let copy = CopyConfig { name, visible: false, position: None, state, ..item.clone() };
+            other_group.copies.insert(key.clone(), copy);
+        }
+        if !item.state.is_null() {
+            item.state = serde_json::to_value(main)?;
+        }
+        group.copies.insert(key, item);
+    }
+    for (id, group) in [("timer", timers), ("countdown", countdowns)] {
+        if !group.copies.is_empty() {
+            config.widgets.insert(id.into(), group);
+        }
+    }
+    Ok(config)
+}
+
+// Bản 6 còn hẹn giờ trong widget đếm giờ, trùng với đếm ngược. Lượt đang chạy hoặc tạm dừng
+// thành một mục đếm ngược. Mục chỉ dùng để hẹn giờ thì chuyển hẳn sang.
+fn move_timers(mut config: Config) -> io::Result<Config> {
+    use crate::widget::clock::engine::{Engine, Now, Stopwatch};
+    config.version = 7;
+    let now = Now::read();
+    let mut moved = Vec::new();
+    if let Some(group) = config.widgets.get_mut("timer") {
+        for (key, mut item) in std::mem::take(&mut group.copies) {
+            if item.state.is_null() {
+                group.copies.insert(key, item);
+                continue;
+            }
+            let old: Engine = serde_json::from_value(item.state)?;
+            let countdown = old.timer.into_countdown("Hẹn giờ", now);
+            let only_timer = countdown.is_some() && old.stopwatch == Stopwatch::default();
+            item.state =
+                serde_json::to_value(Engine { stopwatch: old.stopwatch, ..Default::default() })?;
+            if let Some(c) = countdown {
+                let state =
+                    serde_json::to_value(Engine { countdowns: vec![c], ..Default::default() })?;
+                moved.push(if only_timer {
+                    CopyConfig { state, ..item.clone() }
+                } else {
+                    let name = "Hẹn giờ".to_owned();
+                    CopyConfig { name, position: None, state, ..item.clone() }
+                });
+            }
+            if !only_timer {
+                group.copies.insert(key, item);
+            }
+        }
+    }
+    if !moved.is_empty() {
+        let group = config.widgets.entry("countdown".into()).or_default();
+        for item in moved {
+            group.add(item, "Đếm ngược");
+        }
+    }
+    Ok(config)
+}
+
 pub fn load(path: &Path) -> io::Result<Config> {
     use io::Write;
     let bytes = match fs::read(path) {
@@ -281,7 +370,13 @@ pub fn load(path: &Path) -> io::Result<Config> {
             if v["version"] == 4 {
                 config = serde_json::from_value(v)?;
                 "v4"
-            } else if v["version"] != 5 {
+            } else if v["version"] == 5 {
+                config = serde_json::from_value(v)?;
+                "v5"
+            } else if v["version"] == 6 {
+                config = serde_json::from_value(v)?;
+                "v6"
+            } else if v["version"] != 7 {
                 return Err(io::Error::other("Phiên bản cấu hình không được hỗ trợ"));
             } else {
                 return Ok(serde_json::from_value(v)?);
@@ -292,6 +387,12 @@ pub fn load(path: &Path) -> io::Result<Config> {
     };
     if config.version == 4 {
         config = item_lists(config)?;
+    }
+    if config.version == 5 {
+        config = split_timers(config)?;
+    }
+    if config.version == 6 {
+        config = move_timers(config)?;
     }
     // Không ghi đè bản sao trước đó, kể cả sau lần nâng cấp bị gián đoạn.
     for i in 0.. {
@@ -356,10 +457,15 @@ mod tests {
         }
         save(&path, &old).unwrap();
         let next = load(&path).unwrap();
-        let timer = &next.widgets["timer"].copies["item-00000001"];
+        let has_data = |c: &&CopyConfig| !c.state["countdowns"][0].is_null();
+        let timer = next.widgets["countdown"].copies.values().find(has_data).unwrap();
         assert_eq!(next.widgets["clock"].copies["item-00000001"].values["face"], "date");
         assert!(timer.visible);
-        assert_eq!(timer.state["timer"]["Paused"]["left"], 42000);
+        assert!(next.widgets["timer"].copies.is_empty());
+        let state = timer.state.clone();
+        let engine: crate::widget::clock::engine::Engine = serde_json::from_value(state).unwrap();
+        let now = crate::widget::clock::engine::Now::read();
+        assert_eq!(engine.countdowns[0].left(now), 42000);
         assert!(!next.widgets.contains_key("alarm"));
         assert_eq!(next, load(&path).unwrap());
         assert!(path.with_extension("v2.json").exists());
@@ -435,12 +541,77 @@ mod tests {
         let next = load(&path).unwrap();
         assert_eq!(next, load(&path).unwrap());
         assert!(path.with_extension("v4.json").exists());
-        let items: Vec<_> = next.widgets["timer"].copies.values().collect();
+        let items: Vec<_> = next.widgets["countdown"].copies.values().collect();
         assert_eq!(items.len(), 2);
         assert!(items[0].visible && !items[1].visible);
         assert_eq!(items[0].position, Some((35, 65)));
         assert_eq!(items[1].name, "B");
         assert_eq!(items[1].state["countdowns"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn splits_v5_timer_and_countdown_without_losing_data() {
+        let path = temp("modes");
+        let mut cfg = Config { version: 5, widgets: Default::default() };
+        let group = cfg.widgets.entry("timer".into()).or_default();
+        group.serial = 3;
+        let countdown = serde_json::json!([
+            {"name":"Tết","start":"2026-12-25T00:00:00","target":"2026-12-25T00:05:00","phase":"Ready"}
+        ]);
+        for (key, mode, state) in [
+            (
+                "a",
+                "timer",
+                serde_json::json!({"countdowns":countdown,"stopwatch":{"started":null,"accumulated":9}}),
+            ),
+            ("b", "countdown", serde_json::json!({"countdowns":countdown})),
+            ("c", "timer", Value::Null),
+        ] {
+            let item = group.copies.entry(key.into()).or_default();
+            item.visible = true;
+            item.position = Some((1, 2));
+            item.values.insert("mode".into(), mode.into());
+            item.state = state;
+        }
+        save(&path, &cfg).unwrap();
+        let next = load(&path).unwrap();
+        assert_eq!(next, load(&path).unwrap());
+        assert!(path.with_extension("v5.json").exists());
+        let (timers, countdowns) = (&next.widgets["timer"], &next.widgets["countdown"]);
+        assert_eq!(timers.copies.keys().collect::<Vec<_>>(), ["a", "c"]);
+        assert_eq!(countdowns.copies.keys().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!((timers.serial, countdowns.serial), (3, 3));
+        assert_eq!(timers.copies["a"].state["stopwatch"]["accumulated"], 9);
+        assert!(timers.copies["a"].state["countdowns"].as_array().unwrap().is_empty());
+        let moved = &countdowns.copies["a"];
+        assert_eq!((moved.name.as_str(), moved.visible, moved.position), ("Tết", false, None));
+        assert_eq!(moved.state["countdowns"][0]["name"], "Tết");
+        assert!(countdowns.copies["b"].visible);
+        assert!(!countdowns.copies["b"].values.contains_key("mode"));
+    }
+
+    #[test]
+    fn moves_v6_timer_to_countdown_and_keeps_stopwatch() {
+        let path = temp("timers");
+        let mut cfg = Config { version: 6, widgets: Default::default() };
+        let item = cfg.widgets.entry("timer".into()).or_default().copies.entry("a".into());
+        let item = item.or_default();
+        item.visible = true;
+        item.state = serde_json::json!({
+            "stopwatch":{"started":null,"accumulated":9},
+            "timer":{"Paused":{"left":5000,"total":9000}}
+        });
+        cfg.widgets.entry("countdown".into()).or_default().serial = 5;
+        save(&path, &cfg).unwrap();
+        let next = load(&path).unwrap();
+        assert_eq!(next, load(&path).unwrap());
+        assert!(path.with_extension("v6.json").exists());
+        let watch = &next.widgets["timer"].copies["a"];
+        assert_eq!(watch.state["stopwatch"]["accumulated"], 9);
+        assert!(watch.state.get("timer").is_none());
+        let moved = &next.widgets["countdown"].copies["item-00000006"];
+        assert_eq!((moved.name.as_str(), moved.visible), ("Hẹn giờ", true));
+        assert!(moved.state["countdowns"][0]["phase"]["Paused"].is_string());
     }
 
     #[test]

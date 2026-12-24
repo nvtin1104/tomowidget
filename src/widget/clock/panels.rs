@@ -1,25 +1,19 @@
 //! Các khung mở rộng dưới mặt đồng hồ.
 
-use super::engine::{Alarm, Countdown, Engine, Now, Phase, SNOOZE_MINUTES, Timer, duration_text};
-use super::{DAYS, faces};
-use crate::theme::{self, ACCENT, Icon, MUTED, TEXT};
-use eframe::egui::{Align, Color32, DragValue, Layout, RichText, ScrollArea, TextEdit, Ui, vec2};
+use super::engine::{Countdown, Engine, Now, Phase, SNOOZE_MINUTES, duration_text};
+use super::faces;
+use crate::theme::{self, ACCENT, MUTED, TEXT};
+use eframe::egui::{Align, Color32, DragValue, Layout, RichText, TextEdit, Ui, vec2};
 use jiff::civil::DateTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Timer,
-    Alarm,
     Countdown,
 }
 
 /// Nội dung đang nhập dở.
 pub struct Draft {
-    timer: [i8; 3],
-    alarm: (i8, i8),
-    editing: Option<usize>,
-    days: [bool; 7],
-    label: String,
     name: String,
     by_date: bool,
     duration: [i8; 3],
@@ -32,11 +26,6 @@ impl Default for Draft {
         let t = Now::read().local;
         let next = t.tomorrow().unwrap_or(t);
         Self {
-            timer: [0, 10, 0],
-            alarm: (7, 0),
-            editing: None,
-            days: [false; 7],
-            label: String::new(),
             name: String::new(),
             by_date: false,
             duration: [0, 5, 0],
@@ -67,244 +56,13 @@ pub fn show(
 ) -> bool {
     ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
     match panel {
-        Panel::Timer => timer(ui, e, d, now, accent),
-        Panel::Alarm => alarms(ui, e, d, now, accent),
+        Panel::Timer => false,
         Panel::Countdown => countdown(ui, e, d, now, accent),
     }
 }
 
 fn title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::semibold(13.0)).color(TEXT));
-}
-
-pub fn stopwatch(ui: &mut Ui, e: &mut Engine, now: Now, accent: Color32) -> bool {
-    let watch = &mut e.stopwatch;
-    let ms = watch.elapsed(now.ms);
-    let running = watch.started.is_some();
-    let mut changed = false;
-    title(ui, "Bấm giờ");
-    ui.add_space(8.);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 48.), eframe::egui::Sense::hover());
-    faces::counter(
-        ui.painter(),
-        &format!(
-            "{:02}:{:02}:{:02}.{:02}",
-            ms / 3600000,
-            ms / 60000 % 60,
-            ms / 1000 % 60,
-            ms / 10 % 100
-        ),
-        "mono",
-        36.,
-        rect,
-        TEXT,
-    );
-    ui.add_space(8.);
-    ui.horizontal(|ui| {
-        if ui.button("Đặt lại").clicked() {
-            *watch = Default::default();
-            changed = true;
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let name = if running {
-                "Tạm dừng"
-            } else if ms > 0 {
-                "Tiếp tục"
-            } else {
-                "Bắt đầu"
-            };
-            if theme::primary(ui, name, accent).clicked() {
-                watch.toggle(now.ms);
-                changed = true;
-            }
-        });
-    });
-    if running {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    }
-    changed
-}
-
-fn timer(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32) -> bool {
-    let mut changed = false;
-    if let Some(left) = match e.timer {
-        Timer::Running { end, .. } => Some(end - now.ms),
-        Timer::Paused { left, .. } => Some(left),
-        Timer::Idle => None,
-    } {
-        let paused = matches!(e.timer, Timer::Paused { .. });
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(144., 34.), eframe::egui::Sense::hover());
-            faces::counter(ui.painter(), &duration_text(left), "segoe", 26., rect, TEXT);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button_inline(ui, Icon::Reset, "Đặt lại").clicked() {
-                    e.timer = Timer::Idle;
-                    changed = true;
-                }
-                let (icon, name) = if paused {
-                    (Icon::Play, "Tiếp tục")
-                } else {
-                    (Icon::Pause, "Tạm dừng")
-                };
-                if theme::icon_button_inline(ui, icon, name).clicked() {
-                    e.toggle_pause(now);
-                    changed = true;
-                }
-            });
-        });
-        return changed;
-    }
-
-    title(ui, "Hẹn giờ");
-    ui.horizontal(|ui| {
-        for minutes in [5, 15, 25, 45] {
-            if theme::chip(ui, &format!("{minutes} phút"), false).clicked() {
-                e.start_timer(minutes * 60_000, now);
-                changed = true;
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        two(ui, &mut d.timer[0], 23, "Giờ");
-        colon(ui);
-        two(ui, &mut d.timer[1], 59, "Phút");
-        colon(ui);
-        two(ui, &mut d.timer[2], 59, "Giây");
-        let [h, m, s] = d.timer.map(i64::from);
-        let total = (h * 3600 + m * 60 + s) * 1000;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_enabled_ui(total > 0, |ui| {
-                if theme::primary(ui, "Bắt đầu", accent).clicked() {
-                    e.start_timer(total, now);
-                    changed = true;
-                }
-            });
-        });
-    });
-    changed
-}
-
-fn day_summary(a: &Alarm) -> String {
-    match a.days {
-        d if d == [false; 7] => "Một lần".into(),
-        d if d == [true; 7] => "Hằng ngày".into(),
-        [true, true, true, true, true, false, false] => "T2 đến T6".into(),
-        [false, false, false, false, false, true, true] => "Cuối tuần".into(),
-        d => {
-            DAYS.iter().zip(d).filter(|(_, on)| *on).map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
-        }
-    }
-}
-
-impl Draft {
-    fn reset_alarm(&mut self) {
-        self.editing = None;
-        self.label.clear();
-        self.days = [false; 7];
-    }
-    fn save_alarm(&mut self, e: &mut Engine, now: Now) {
-        let mut alarm = Alarm::new(self.alarm.0, self.alarm.1, self.days, &self.label, now);
-        if let Some(old) = self.editing.and_then(|i| e.alarms.get_mut(i)) {
-            if old.next.is_none() {
-                alarm.set_enabled(false, now);
-            }
-            *old = alarm;
-        } else {
-            e.alarms.push(alarm);
-        }
-        e.alarms.sort_by_key(|a| (a.hour, a.minute));
-        self.reset_alarm();
-    }
-}
-
-fn alarms(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32) -> bool {
-    let mut changed = false;
-    let mut remove = None;
-    if e.alarms.is_empty() {
-        title(ui, "Báo thức mới");
-    }
-    ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-        for (i, a) in e.alarms.iter_mut().enumerate() {
-            ui.push_id(i, |ui| {
-                ui.horizontal(|ui| {
-                    let on = a.next.is_some();
-                    let time = RichText::new(format!("{:02}:{:02}", a.hour, a.minute));
-                    let color = if on { TEXT } else { MUTED };
-                    ui.label(time.font(theme::digits("segoe", 19.0)).color(color));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if theme::icon_button_inline(ui, Icon::Trash, "Xóa báo thức").clicked()
-                        {
-                            remove = Some(i);
-                        }
-                        if ui.button("Sửa").clicked() {
-                            d.editing = Some(i);
-                            d.alarm = (a.hour, a.minute);
-                            d.label.clone_from(&a.label);
-                            d.days = a.days;
-                        }
-                        let mut enabled = on;
-                        if theme::toggle(ui, &mut enabled, &a.label, accent).changed() {
-                            a.set_enabled(enabled, now);
-                            changed = true;
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let text = format!("{} · {}", a.label, day_summary(a));
-                            let text = RichText::new(text).size(12.0).color(MUTED);
-                            ui.add(eframe::egui::Label::new(text).truncate());
-                        });
-                    });
-                });
-            });
-        }
-    });
-    if let Some(i) = remove {
-        e.alarms.remove(i);
-        if let Some(index) = d.editing {
-            if i == index {
-                d.reset_alarm();
-            } else if i < index {
-                d.editing = Some(index - 1);
-            }
-        }
-        changed = true;
-    }
-    if !e.alarms.is_empty() {
-        ui.separator();
-    }
-    ui.horizontal(|ui| {
-        two(ui, &mut d.alarm.0, 23, "Giờ");
-        colon(ui);
-        two(ui, &mut d.alarm.1, 59, "Phút");
-        ui.add(
-            TextEdit::singleline(&mut d.label)
-                .hint_text("Tên báo thức")
-                .desired_width(f32::INFINITY),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (on, name) in d.days.iter_mut().zip(DAYS) {
-            if theme::chip(ui, name, *on).clicked() {
-                *on = !*on;
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let hint = if d.days.contains(&true) { "Lặp hằng tuần" } else { "Báo một lần" };
-        ui.label(RichText::new(hint).size(12.0).color(MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let editing = d.editing.is_some();
-            if theme::primary(ui, if editing { "Lưu" } else { "Thêm" }, accent).clicked() {
-                d.save_alarm(e, now);
-                changed = true;
-            }
-            if editing && ui.button("Hủy").clicked() {
-                d.reset_alarm();
-            }
-        });
-    });
-    changed
 }
 
 fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32) -> bool {
@@ -333,6 +91,7 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
                         Phase::Done => "Hết giờ",
                         Phase::Ready => "Đang chờ",
                         Phase::Running => "Đang chạy",
+                        Phase::Paused(_) => "Tạm dừng",
                     })
                     .size(12.)
                     .color(accent),
@@ -341,17 +100,22 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
                     if ui.button(if c.phase == Phase::Ready { "Xóa" } else { "Tắt" }).clicked() {
                         remove = Some(i);
                     }
-                    if c.phase != Phase::Running
-                        && theme::primary(
-                            ui,
-                            if c.phase == Phase::Ready {
-                                "Bắt đầu"
-                            } else {
-                                "Bắt đầu lại"
-                            },
-                            accent,
-                        )
-                        .clicked()
+                    if c.phase == Phase::Running {
+                        if ui.button("Tạm dừng").clicked() {
+                            c.toggle_pause(now);
+                            changed = true;
+                        }
+                    } else if matches!(c.phase, Phase::Paused(_)) {
+                        if theme::primary(ui, "Tiếp tục", accent).clicked() {
+                            c.toggle_pause(now);
+                            changed = true;
+                        }
+                    } else if theme::primary(
+                        ui,
+                        if c.phase == Phase::Ready { "Bắt đầu" } else { "Bắt đầu lại" },
+                        accent,
+                    )
+                    .clicked()
                     {
                         c.start_again(now);
                         changed = true;
@@ -404,6 +168,14 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
         });
         DateTime::new(*year, *month, *day, *hour, *minute, 0, 0)
     } else {
+        ui.horizontal(|ui| {
+            for minutes in [5, 15, 25, 45] {
+                let preset = [0, minutes, 0];
+                if theme::chip(ui, &format!("{minutes} phút"), d.duration == preset).clicked() {
+                    d.duration = preset;
+                }
+            }
+        });
         ui.horizontal(|ui| {
             two(ui, &mut d.duration[0], 99, "Giờ");
             ui.label("giờ");

@@ -5,7 +5,7 @@
 
 pub mod clock;
 
-use eframe::egui::{Color32, Ui, Vec2};
+use eframe::egui::{Color32, Rect, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +33,8 @@ pub enum FieldKind {
     /// Các màu gợi ý dạng `#RRGGBB`; người dùng vẫn chọn được màu khác.
     Color(Vec<String>),
     Text,
+    /// Âm có sẵn hoặc âm người dùng tải lên.
+    Tone,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,7 +166,7 @@ impl SettingField {
                 v.as_str().is_some_and(|s| options.iter().any(|(o, _)| o == s))
             }
             FieldKind::Color(_) => v.as_str().is_some_and(|s| Color32::from_hex(s).is_ok()),
-            FieldKind::Text => v.is_string(),
+            FieldKind::Text | FieldKind::Tone => v.is_string(),
         }
     }
 }
@@ -174,9 +176,10 @@ impl SettingField {
 pub enum Action {
     OpenSettings,
     HideCopy,
-    SwitchMode,
     /// Dữ liệu riêng của widget đã đổi, cần lưu.
     StateChanged,
+    /// Đổi giá trị cài đặt dùng chung cho mọi mục cùng loại.
+    SetShared(&'static str, Value),
 }
 
 pub struct Cx<'a> {
@@ -214,8 +217,11 @@ pub trait Widget: Send + Sync {
     fn has_countdowns(&self) -> bool {
         false
     }
-    fn pause_mode(&self) {}
-    fn controls(&self, _ui: &mut Ui, _values: &Values) -> bool {
+    fn controls(&self, _ui: &mut Ui, _cx: &mut Cx<'_>) -> bool {
+        false
+    }
+    /// Nút điều khiển đặt ở hai góc dưới khung xem trước. Trả về `true` nếu trạng thái đổi.
+    fn preview_controls(&self, _ui: &mut Ui, _area: Rect, _values: &Values) -> bool {
         false
     }
     /// Vẽ vào toàn bộ `ui` và trả về kích thước cửa sổ mong muốn (điểm logic).
@@ -224,7 +230,7 @@ pub trait Widget: Send + Sync {
 
 /// Danh sách widget đi kèm app.
 pub fn registry() -> Vec<Arc<dyn Widget>> {
-    [("timer", "Bộ đếm"), ("clock", "Đồng hồ")]
+    [("clock", "Đồng hồ"), ("countdown", "Đếm ngược"), ("timer", "Đếm giờ")]
         .into_iter()
         .map(|(id, name)| Arc::new(clock::Clock::new(id, name)) as Arc<dyn Widget>)
         .collect()

@@ -16,16 +16,18 @@ Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động**
 
 ### Báo thức chung
 
-Báo thức hoạt động khi TomoWidget đang chạy, kể cả khi đã ẩn hoặc xóa tất cả đồng hồ. Tất cả đồng hồ dùng chung lịch và âm báo. Khi đến giờ, ứng dụng phát âm báo một lần theo cài đặt và hiển thị nút tắt hoặc báo lại trên các đồng hồ đang hiện. Khi không có đồng hồ, ứng dụng không tự mở cửa sổ. Có thể quản lý lịch và âm báo trong tab **Báo thức** ngay cả khi danh sách trống. Tắt **Bật báo thức** trong **Cài đặt** thì tab và nút chuông được ẩn, lịch vẫn giữ nhưng không reo; các lần đã qua trong lúc tắt sẽ không báo bù.
+Báo thức hoạt động khi TomoWidget đang chạy, kể cả khi đã ẩn hoặc xóa tất cả đồng hồ. Tất cả đồng hồ dùng chung lịch. Khi đến giờ, ứng dụng lặp âm báo của báo thức đó trong tối đa 5 phút và hiển thị nút tắt hoặc báo lại trên các đồng hồ đang hiện. Khi không có đồng hồ, ứng dụng không tự mở cửa sổ. Có thể quản lý lịch và âm báo trong tab **Báo thức** ngay cả khi danh sách trống. Tắt **Bật báo thức** trong **Cài đặt** thì tab và nút chuông được ẩn, lịch vẫn giữ nhưng không reo; các lần đã qua trong lúc tắt sẽ không báo bù.
 
-Bấm nút chuông dưới mặt đồng hồ để quản lý lịch ngay trên widget. Nhập giờ, phút và tên, chọn các thứ muốn lặp rồi bấm **Thêm**. Bỏ trống các thứ để báo một lần. Bấm chuông lần nữa hoặc nhấn Esc để thu gọn.
+Bấm nút **+** để tạo báo thức, bấm vào một thẻ để sửa hoặc xóa. Chọn giờ bằng bánh xe: kéo, cuộn chuột, bấm vào số, dùng phím mũi tên hoặc gõ số. Bỏ trống các thứ để báo một lần. Lưu một báo thức đang tắt sẽ bật lại nó. Nút chuông dưới mặt đồng hồ mở cùng giao diện này ngay trên widget; bấm lần nữa hoặc nhấn Esc để thu gọn.
+
+Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm mặc định**. Bấm vào một âm để chọn và nghe thử tối đa 10 giây. Nút **Tải lên** thêm tệp MP3, WAV, OGG, FLAC hoặc M4A (tối đa 50 MB); ứng dụng giữ bản sao trong thư mục `sounds` cạnh tệp cấu hình, nên tệp gốc có thể xóa hoặc di chuyển. Âm đã tải lên dùng được cho mọi báo thức và đếm ngược. Nếu tệp bị mất, báo thức phát chuông mặc định.
 
 ### Bộ đếm
 
-Mỗi mục có hai chế độ. Đổi chế độ ở đầu trang cài đặt của mục hoặc bằng biểu tượng cạnh bánh răng. Bộ đếm hiện tại tạm dừng để bạn tiếp tục sau.
+Đếm giờ và đếm ngược là hai loại widget riêng, mỗi loại thêm từ trang **Thêm widget**.
 
-- **Đếm giờ** có bấm giờ và hẹn giờ theo thời lượng.
-- **Đếm ngược** nhận thời lượng hoặc ngày giờ đích. Đặt nhãn và bấm **Bắt đầu** để tự hiện widget, hoặc lưu thời lượng vào hàng chờ. Khi hết giờ, chọn **Bắt đầu lại** hoặc **Tắt**. Thêm mục khác để chạy nhiều đếm ngược độc lập.
+- **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt.
+- **Đếm ngược** nhận thời lượng (có sẵn mức 5, 15, 25, 45 phút) hoặc ngày giờ đích, và tạm dừng được. Đặt nhãn và bấm **Bắt đầu** để tự hiện widget, hoặc lưu thời lượng vào hàng chờ. Khi hết giờ, chọn **Bắt đầu lại** hoặc **Tắt**. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
 ### Mặt đồng hồ
 
@@ -45,7 +47,7 @@ Kéo widget đến màn hình và vị trí mong muốn. Nếu đã khóa vị t
 
 Tệp chính nằm tại `%APPDATA%\TomoWidget\config\config.json`. Đặt biến `TOMOWIDGET_CONFIG_DIR` để dùng thư mục khác khi thử nghiệm.
 
-Cấu hình phiên bản 5 lưu từng widget theo mã riêng. Khi nâng cấp từ phiên bản 4, ứng dụng sao lưu vào `config.v4.json`, chuyển các bản trên từng màn hình thành các mục độc lập, tách từng đếm ngược và gộp lịch báo thức. Các phiên bản 2 và 3 cũng được sao lưu trước khi chuyển đổi. Nếu tên tệp sao lưu đã tồn tại, ứng dụng thêm số thứ tự.
+Cấu hình phiên bản 7 lưu từng widget theo mã riêng, đếm giờ và đếm ngược nằm ở hai nhóm. Khi nâng cấp từ phiên bản 5, ứng dụng sao lưu vào `config.v5.json`; mục có dữ liệu ở cả hai chế độ được tách đôi, phần đang không hiển thị nằm trong nhóm **Đã ẩn**. Từ phiên bản 6, lượt hẹn giờ trong **Đếm giờ** được chuyển thành một mục **Đếm ngược**. Khi nâng cấp từ phiên bản 4, ứng dụng sao lưu vào `config.v4.json`, chuyển các bản trên từng màn hình thành các mục độc lập, tách từng đếm ngược và gộp lịch báo thức. Các phiên bản 2 và 3 cũng được sao lưu trước khi chuyển đổi. Nếu tên tệp sao lưu đã tồn tại, ứng dụng thêm số thứ tự.
 
 ## Thêm widget mới
 
