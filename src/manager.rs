@@ -553,7 +553,8 @@ fn relevant(key: &str, v: &Values) -> bool {
             !(round || chosen(v, "pet") || chosen(v, "shape"))
         }
         "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
-        // Khung hình con vật luôn đặc và có nét viền riêng.
+        "shape_eyes" => chosen(v, "shape"),
+        // Khung có tai là một mảng đặc, không viền.
         "window.opacity" | "window.border" => !chosen(v, "shape"),
         "window.edge" => v.bool("window.border") && !chosen(v, "shape"),
         "second" | "motion" => v.bool("seconds"),

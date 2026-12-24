@@ -230,7 +230,7 @@ impl Clock {
             }
         }
     }
-    /// Khuôn mặt của khung và nhân vật trên mép. Lúc hết giờ, bấm vào nhân vật cũng là tắt.
+    /// Mắt của khung và nhân vật trên mép. Lúc hết giờ, bấm vào nhân vật cũng là tắt.
     fn living(&self, ui: &Ui, cx: &mut Cx<'_>, size: Vec2, now: Now) {
         let mood = self.mood(now);
         let panel = Rect::from_min_size(ui.max_rect().min, size);
@@ -285,7 +285,7 @@ impl Widget for Clock {
 
     fn backdrop(&self, p: &Painter, panel: Rect, v: &Values) -> bool {
         let scale = v.f32("scale");
-        self.id != "clock" && frame::body(p, v, panel, scale, frame::radius(v, scale))
+        self.id != "clock" && frame::body(p, v, panel, scale, v.f32("window.radius"))
     }
 
     fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
@@ -557,14 +557,12 @@ impl Clock {
         let name = self.title(v);
         if done {
             let area = skin.content(area);
-            // Màu xám mặc định của tên khó đọc trên lông màu.
-            let muted = if frame::face_height(v) > 0. { "digits" } else { "caption_color" };
-            let colors = [accent, v.color(muted)];
+            let colors = [accent, v.color("caption_color")];
             // Nhịp sáng nhẹ trong lúc đang kêu.
             if !cx.preview && (0..300).contains(&c.late(now)) {
                 let beat = (now.ms.rem_euclid(1400) as f32 / 1400. * std::f32::consts::TAU).sin();
                 let glow = theme::tint(accent, 0.07 + 0.06 * beat);
-                p.rect_filled(full, frame::radius(v, scale), glow);
+                p.rect_filled(full, v.f32("window.radius"), glow);
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
             if cx.preview {

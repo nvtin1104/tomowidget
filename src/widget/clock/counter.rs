@@ -29,7 +29,7 @@ pub struct Skin<'a> {
     pad: f32,
     digit: f32,
     caption: Option<f32>,
-    /// Chỗ dành cho khuôn mặt ở nửa trên của khung hình con vật.
+    /// Chỗ dành cho đôi mắt phía trên chữ số.
     face: f32,
 }
 
@@ -63,7 +63,7 @@ impl<'a> Skin<'a> {
             v,
             display,
             scale: v.f32("scale"),
-            radius: frame::radius(v, v.f32("scale")),
+            radius: v.f32("window.radius"),
             progress,
             thick: v.f32("progress_size"),
             pad: v.f32("pad"),
@@ -103,7 +103,7 @@ impl<'a> Skin<'a> {
         vec2(width, height.max(50.) + caption + self.face) * self.scale
     }
 
-    /// Phần khung dành cho số và nút, bên dưới khuôn mặt.
+    /// Phần khung dành cho số và nút, bên dưới đôi mắt.
     pub fn content(&self, mut full: Rect) -> Rect {
         full.min.y += self.face * self.scale;
         full
@@ -276,7 +276,7 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
     skin.scale = (rect.width() / full.x).min(rect.height() / full.y).min(1.);
     let mut full = Rect::from_center_size(rect.center(), full * skin.scale);
     full.min.y += head.y * skin.scale;
-    skin.radius = frame::radius(values, 1.) * skin.scale;
+    skin.radius *= skin.scale;
     let fill = values.color("window.background").gamma_multiply(values.f32("window.opacity"));
     let edge = if values.bool("window.border") { 0.32 } else { 0. };
     let edge = Stroke::new(1., values.color("window.edge").gamma_multiply(edge));

@@ -31,9 +31,9 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 
 Trang tùy chỉnh của cả hai có chín **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền, Giấy, Mèo, Thỏ và Gấu. Chọn mẫu thay toàn bộ hình thức, nhưng giữ nhân vật, kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
 
-### Khung hình con vật
+### Khung có tai
 
-Mẫu Mèo, Thỏ và Gấu, hoặc mục **Hình khung**, biến chính khung số thành con vật có tai và khuôn mặt. Mắt nhìn theo chuột trên cả màn hình, nhắm lại khi tạm dừng và cười khi hết giờ. **Màu nền** là màu lông, **Màu chữ số** là nét vẽ, **Màu nhấn** là tròng mắt. Phần vẽ nằm trong `src/widget/clock/frame.rs`.
+Mẫu Mèo, Thỏ và Gấu, hoặc mục **Tai trên khung**, thêm đôi tai cùng màu nền lên khung phẳng. Bật **Mắt nhìn theo chuột** để có thêm đôi mắt nhỏ, nhắm lại khi tạm dừng và cười khi hết giờ. Phần vẽ nằm trong `src/widget/clock/frame.rs`.
 
 ### Nhân vật
 
