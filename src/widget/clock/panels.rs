@@ -2,7 +2,7 @@
 
 use super::engine::{Alarm, Countdown, Engine, Now, Phase, SNOOZE_MINUTES, Timer, duration_text};
 use super::{DAYS, faces};
-use crate::theme::{self, AMBER, IVORY, Icon, MUTED};
+use crate::theme::{self, ACCENT, Icon, MUTED, TEXT};
 use eframe::egui::{Align, Color32, DragValue, Layout, RichText, ScrollArea, TextEdit, Ui, vec2};
 use jiff::civil::DateTime;
 
@@ -74,7 +74,7 @@ pub fn show(
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::semibold(13.0)).color(IVORY));
+    ui.label(RichText::new(text).font(theme::semibold(13.0)).color(TEXT));
 }
 
 pub fn stopwatch(ui: &mut Ui, e: &mut Engine, now: Now, accent: Color32) -> bool {
@@ -98,7 +98,7 @@ pub fn stopwatch(ui: &mut Ui, e: &mut Engine, now: Now, accent: Color32) -> bool
         "mono",
         36.,
         rect,
-        IVORY,
+        TEXT,
     );
     ui.add_space(8.);
     ui.horizontal(|ui| {
@@ -136,7 +136,7 @@ fn timer(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32) 
         let paused = matches!(e.timer, Timer::Paused { .. });
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(144., 34.), eframe::egui::Sense::hover());
-            faces::counter(ui.painter(), &duration_text(left), "segoe", 26., rect, AMBER);
+            faces::counter(ui.painter(), &duration_text(left), "segoe", 26., rect, TEXT);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if theme::icon_button_inline(ui, Icon::Reset, "Đặt lại").clicked() {
                     e.timer = Timer::Idle;
@@ -159,7 +159,7 @@ fn timer(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32) 
     title(ui, "Hẹn giờ");
     ui.horizontal(|ui| {
         for minutes in [5, 15, 25, 45] {
-            if theme::chip(ui, &format!("{minutes} phút"), false, accent).clicked() {
+            if theme::chip(ui, &format!("{minutes} phút"), false).clicked() {
                 e.start_timer(minutes * 60_000, now);
                 changed = true;
             }
@@ -222,7 +222,7 @@ fn alarms(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32)
     let mut changed = false;
     let mut remove = None;
     if e.alarms.is_empty() {
-        title(ui, "Báo thức");
+        title(ui, "Báo thức mới");
     }
     ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
         for (i, a) in e.alarms.iter_mut().enumerate() {
@@ -230,7 +230,7 @@ fn alarms(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32)
                 ui.horizontal(|ui| {
                     let on = a.next.is_some();
                     let time = RichText::new(format!("{:02}:{:02}", a.hour, a.minute));
-                    let color = if on { IVORY } else { MUTED };
+                    let color = if on { TEXT } else { MUTED };
                     ui.label(time.font(theme::digits("segoe", 19.0)).color(color));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if theme::icon_button_inline(ui, Icon::Trash, "Xóa báo thức").clicked()
@@ -285,7 +285,7 @@ fn alarms(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color32)
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (on, name) in d.days.iter_mut().zip(DAYS) {
-            if theme::chip(ui, name, *on, accent).clicked() {
+            if theme::chip(ui, name, *on).clicked() {
                 *on = !*on;
             }
         }
@@ -314,14 +314,20 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
     let mut remove = None;
     for (i, c) in e.countdowns.iter_mut().enumerate() {
         ui.push_id(i, |ui| {
-            let color = if c.phase == Phase::Done { AMBER } else { accent };
             ui.horizontal(|ui| {
-                ui.add(Label::new(RichText::new(&c.name).color(IVORY).strong()).truncate())
+                ui.add(Label::new(RichText::new(&c.name).color(TEXT).strong()).truncate())
                     .on_hover_text(&c.name);
             });
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(138., 28.), Sense::hover());
-                faces::counter(ui.painter(), &duration_text(c.left(now)), "mono", 20., rect, color);
+                faces::counter(
+                    ui.painter(),
+                    &duration_text(c.left(now)),
+                    "mono",
+                    20.,
+                    rect,
+                    accent,
+                );
                 ui.label(
                     RichText::new(match c.phase {
                         Phase::Done => "Hết giờ",
@@ -329,7 +335,7 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
                         Phase::Running => "Đang chạy",
                     })
                     .size(12.)
-                    .color(color),
+                    .color(accent),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button(if c.phase == Phase::Ready { "Xóa" } else { "Tắt" }).clicked() {
@@ -369,10 +375,10 @@ fn countdown(ui: &mut Ui, e: &mut Engine, d: &mut Draft, now: Now, accent: Color
             .desired_width(f32::INFINITY),
     );
     ui.horizontal(|ui| {
-        if theme::chip(ui, "Theo thời lượng", !d.by_date, accent).clicked() {
+        if theme::chip(ui, "Theo thời lượng", !d.by_date).clicked() {
             d.by_date = false;
         }
-        if theme::chip(ui, "Tới ngày giờ", d.by_date, accent).clicked() {
+        if theme::chip(ui, "Tới ngày giờ", d.by_date).clicked() {
             d.by_date = true;
         }
     });
@@ -459,7 +465,7 @@ pub fn alert(ui: &mut Ui, e: &mut Engine, now: Now) -> bool {
                 });
             });
         } else {
-            if theme::primary(ui, "Tắt", AMBER).clicked() {
+            if theme::primary(ui, "Tắt", ACCENT).clicked() {
                 e.dismiss();
                 changed = true;
             }

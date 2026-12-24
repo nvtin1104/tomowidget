@@ -1,4 +1,4 @@
-//! Obsidian Glass: màu, font và các control dùng chung.
+//! Giao diện than chì và trắng ngà: màu, font và các control dùng chung.
 
 use eframe::egui::{
     self, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
@@ -7,18 +7,21 @@ use eframe::egui::{
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-pub const OBSIDIAN: Color32 = Color32::from_rgb(0x0D, 0x0F, 0x14);
-pub const RAISED: Color32 = Color32::from_rgb(0x15, 0x18, 0x1F);
-pub const IVORY: Color32 = Color32::from_rgb(0xF2, 0xF4, 0xF8);
-pub const MUTED: Color32 = Color32::from_rgb(0x98, 0xA0, 0xAE);
-pub const MINT: Color32 = Color32::from_rgb(0x5E, 0xEA, 0xD4);
-pub const AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+pub const BG: Color32 = Color32::from_gray(0x16);
+pub const SIDEBAR: Color32 = Color32::from_gray(0x1E);
+pub const CARD: Color32 = Color32::from_gray(0x23);
+pub const SELECTED: Color32 = Color32::from_gray(0x33);
+pub const TEXT: Color32 = Color32::from_gray(0xDA);
+/// Chữ phụ.
+pub const MUTED: Color32 = Color32::from_gray(0x8F);
+/// Nút chính và công tắc đang bật.
+pub const ACCENT: Color32 = Color32::from_gray(0xD0);
 /// Khớp với góc bo mà Windows 11 cắt cho cửa sổ.
 pub const RADIUS: CornerRadius = CornerRadius::same(8);
 const CONTROL_RADIUS: CornerRadius = CornerRadius::same(6);
 
 pub fn hairline() -> Stroke {
-    Stroke::new(1.0, white(20)) // 0.08 * 255
+    Stroke::new(1.0, white(24))
 }
 
 pub fn white(alpha: u8) -> Color32 {
@@ -27,6 +30,17 @@ pub fn white(alpha: u8) -> Color32 {
 
 pub fn tint(c: Color32, a: f32) -> Color32 {
     c.gamma_multiply(a)
+}
+
+/// Màu chữ đọc được trên nền `fill`: tối hoặc sáng.
+pub fn contrast(fill: Color32) -> Color32 {
+    let [r, g, b, _] = fill.to_array().map(f32::from);
+    if 0.299 * r + 0.587 * g + 0.114 * b > 128.0 { BG } else { TEXT }
+}
+
+/// Khung nhóm nội dung: nền sáng hơn trang một bậc, viền mảnh.
+pub fn card() -> egui::Frame {
+    egui::Frame::NONE.fill(CARD).stroke(hairline()).corner_radius(RADIUS).inner_margin(12.0)
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -51,25 +65,25 @@ pub fn install(ctx: &Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         let v = &mut style.visuals;
-        v.panel_fill = OBSIDIAN;
-        v.window_fill = RAISED;
+        v.panel_fill = BG;
+        v.window_fill = CARD;
         v.window_stroke = hairline();
         v.window_corner_radius = RADIUS;
         v.menu_corner_radius = RADIUS;
         v.popup_shadow = egui::Shadow::NONE;
-        v.extreme_bg_color = Color32::from_rgb(0x08, 0x0A, 0x0D);
+        v.extreme_bg_color = BG;
         v.override_text_color = None;
-        v.selection.bg_fill = tint(MINT, 0.28);
-        v.selection.stroke = Stroke::new(1.0, MINT);
+        v.selection.bg_fill = tint(TEXT, 0.28);
+        v.selection.stroke = Stroke::new(1.0, TEXT);
         v.slider_trailing_fill = true;
         v.handle_shape = egui::style::HandleShape::Circle;
         let w = &mut v.widgets;
         for (state, fill, line, text) in [
-            (&mut w.noninteractive, 0, 20, MUTED),
-            (&mut w.inactive, 14, 20, IVORY),
-            (&mut w.hovered, 26, 40, IVORY),
-            (&mut w.active, 36, 60, IVORY),
-            (&mut w.open, 26, 40, IVORY),
+            (&mut w.noninteractive, 0, 24, MUTED),
+            (&mut w.inactive, 10, 36, TEXT),
+            (&mut w.hovered, 20, 64, TEXT),
+            (&mut w.active, 32, 90, TEXT),
+            (&mut w.open, 20, 64, TEXT),
         ] {
             state.bg_fill = white(fill.max(14));
             state.weak_bg_fill = white(fill);
@@ -135,31 +149,26 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str, accent: Color32) -> Respon
     });
     let t = ui.ctx().animate_bool_responsive(r.id, *on);
     let p = ui.painter();
-    let off = white(if r.hovered() { 40 } else { 26 });
+    let off = white(if r.hovered() { 60 } else { 40 });
     p.rect_filled(rect, 10.0, off.lerp_to_gamma(accent, t));
     let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
-    p.circle_filled(pos2(x, rect.center().y), 7.0, IVORY.lerp_to_gamma(OBSIDIAN, t));
+    p.circle_filled(pos2(x, rect.center().y), 7.0, TEXT.lerp_to_gamma(contrast(accent), t));
     focus_ring(ui, &r);
     r
 }
 
-pub fn segmented(
-    ui: &mut Ui,
-    current: &str,
-    options: &[(String, String)],
-    accent: Color32,
-) -> Option<String> {
+pub fn segmented(ui: &mut Ui, current: &str, options: &[(String, String)]) -> Option<String> {
     let mut picked = None;
     ui.spacing_mut().item_spacing.x = 4.;
     for (value, label) in options.iter().rev() {
-        if chip(ui, label, value == current, accent).clicked() {
+        if chip(ui, label, value == current).clicked() {
             picked = Some(value.clone());
         }
     }
     picked
 }
 
-pub fn chip(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Response {
+pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), body(12.5), Color32::PLACEHOLDER);
     let size = vec2((galley.size().x + 18.0).max(28.0), 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
@@ -167,9 +176,9 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Respon
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     let (fill, line, fg) = match (selected, r.hovered()) {
-        (true, _) => (tint(accent, 0.16), tint(accent, 0.55), accent),
-        (false, true) => (white(22), white(36), IVORY),
-        (false, false) => (white(10), white(18), MUTED),
+        (true, _) => (SELECTED, white(90), TEXT),
+        (false, true) => (white(16), white(60), TEXT),
+        (false, false) => (Color32::TRANSPARENT, white(28), MUTED),
     };
     let p = ui.painter();
     p.rect(rect, CONTROL_RADIUS, fill, Stroke::new(1.0, line), StrokeKind::Inside);
@@ -178,11 +187,12 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Respon
     r
 }
 
-/// Nút chính: nền màu nhấn, chữ tối.
+/// Nút chính: nền màu nhấn, chữ tương phản.
 pub fn primary(ui: &mut Ui, label: &str, accent: Color32) -> Response {
-    let button = egui::Button::new(egui::RichText::new(label).color(OBSIDIAN).font(semibold(13.0)))
-        .fill(accent)
-        .stroke(Stroke::NONE);
+    let button =
+        egui::Button::new(egui::RichText::new(label).color(contrast(accent)).font(semibold(13.0)))
+            .fill(accent)
+            .stroke(Stroke::NONE);
     ui.add(button)
 }
 
@@ -195,8 +205,24 @@ fn focus_ring(ui: &Ui, r: &Response) {
 
 // ---------------------------------------------------------------- icon
 
+/// Logo dạng vector, `r` là nửa cạnh ô. Viền mảnh tách ô đen khỏi nền đen.
+pub fn draw_logo(p: &Painter, c: Pos2, r: f32) {
+    use crate::logo::{CORNER, DIAL, HAND, HOUR, MINUTE};
+    let tile = Rect::from_center_size(c, Vec2::splat(r * 2.0));
+    p.rect(tile, r * CORNER, BG, Stroke::new(1.0, white(50)), StrokeKind::Outside);
+    p.circle_filled(c, r * DIAL, TEXT);
+    for (x, y) in [MINUTE, HOUR] {
+        let tip = c + vec2(x, y) * r;
+        p.line_segment([c, tip], Stroke::new(r * HAND * 2.0, BG));
+        p.circle_filled(tip, r * HAND, BG);
+    }
+    p.circle_filled(c, r * HAND, BG);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    Plus,
+    Clock,
     Timer,
     Alarm,
     Countdown,
@@ -214,7 +240,7 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color
     if r.hovered() {
         ui.painter().rect_filled(rect, CONTROL_RADIUS, white(24));
     }
-    let color = if r.hovered() && color == MUTED { IVORY } else { color };
+    let color = if r.hovered() && color == MUTED { TEXT } else { color };
     draw_icon(ui.painter(), rect.center(), rect.height() * 0.27, icon, color);
     focus_ring(ui, &r);
     r
@@ -242,6 +268,14 @@ pub fn draw_icon(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32) {
         p.add(Shape::line(pts, s));
     };
     match icon {
+        Icon::Plus => {
+            line(&[(-0.8, 0.0), (0.8, 0.0)]);
+            line(&[(0.0, -0.8), (0.0, 0.8)]);
+        }
+        Icon::Clock => {
+            p.circle_stroke(c, r * 0.95, s);
+            line(&[(0.0, -0.55), (0.0, 0.0), (0.4, 0.25)]);
+        }
         Icon::Timer => {
             p.circle_stroke(at(0.0, 0.15), r * 0.82, s);
             line(&[(-0.3, -1.0), (0.3, -1.0)]);

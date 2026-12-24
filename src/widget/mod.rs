@@ -80,15 +80,15 @@ pub fn window_settings() -> SettingGroup {
             SettingField::new(
                 "window.background",
                 "Màu nền",
-                FieldKind::Color(vec!["#0D0F14".into(), "#183239".into(), "#27203B".into()]),
-                "#0D0F14",
+                FieldKind::Color(vec!["#161616".into(), "#232323".into(), "#333333".into()]),
+                "#161616",
             ),
             SettingField::new("window.border", "Hiện viền", FieldKind::Toggle, true),
             SettingField::new(
                 "window.edge",
                 "Màu viền",
-                FieldKind::Color(vec!["#FFFFFF".into(), "#5EEAD4".into(), "#F59E0B".into()]),
-                "#FFFFFF",
+                FieldKind::Color(vec!["#DADADA".into(), "#8F8F8F".into(), "#5C5C5C".into()]),
+                "#DADADA",
             ),
             SettingField::new(
                 "window.radius",
@@ -148,7 +148,7 @@ impl Values {
     }
 
     pub fn color(&self, key: &str) -> Color32 {
-        Color32::from_hex(self.str(key)).unwrap_or(crate::theme::MINT)
+        Color32::from_hex(self.str(key)).unwrap_or(crate::theme::TEXT)
     }
 }
 

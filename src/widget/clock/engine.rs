@@ -258,6 +258,22 @@ impl Engine {
         changed
     }
 
+    /// Khi tắt báo thức chung: ngừng kêu và bỏ qua các lần đã tới giờ, để lúc bật lại
+    /// không báo bù. Lịch vẫn được giữ.
+    pub fn skip_alarms(&mut self, now: Now) -> bool {
+        let mut changed =
+            !(self.ringing.is_empty() && self.snoozed.is_empty() && self.missed.is_empty());
+        self.dismiss();
+        self.snoozed.clear();
+        for a in &mut self.alarms {
+            if a.next.is_some_and(|at| at <= now.local) {
+                a.next = if a.repeats() { a.next_after(now.local) } else { None };
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn sounding(&self, now: Now) -> bool {
         !self.ringing.is_empty()
             || self.countdowns.iter().any(|c| {
@@ -336,6 +352,21 @@ mod tests {
         assert!(e.tick(at(24, 0, 5, 0)));
         assert_eq!(labels(&e), ["Báo thức"]);
         assert_eq!(e.alarms[0].next, None);
+    }
+
+    #[test]
+    fn skipped_alarms_stay_silent_and_keep_their_schedule() {
+        let mut e = Engine::default();
+        e.alarms.push(Alarm::new(7, 0, [true; 7], "Dậy", at(23, 6, 0, 0)));
+        e.alarms.push(Alarm::new(7, 0, ONCE, "Họp", at(23, 6, 0, 0)));
+        assert!(!e.skip_alarms(at(23, 6, 30, 0)));
+        assert!(e.skip_alarms(at(23, 7, 0, 0)));
+        assert!(!e.tick(at(23, 7, 0, 1)));
+        assert_eq!(e.alarms[0].next, Some(at(24, 7, 0, 0).local));
+        assert_eq!(e.alarms[1].next, None);
+        assert!(e.tick(at(24, 7, 0, 0)));
+        assert!(e.skip_alarms(at(24, 7, 0, 1)));
+        assert!(e.ringing.is_empty() && e.missed.is_empty());
     }
 
     #[test]

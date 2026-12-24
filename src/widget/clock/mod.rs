@@ -6,7 +6,7 @@ mod panels;
 mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Tick, Values, Widget};
-use crate::theme::{self, AMBER, Icon, MUTED};
+use crate::theme::{self, Icon, MUTED};
 use eframe::egui::{Align2, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use engine::{Engine, Now, Phase, duration_text};
 use panels::Draft;
@@ -63,12 +63,15 @@ impl Clock {
         let label =
             if open && engine.ringing.is_empty() { "Đóng báo thức".to_owned() } else { label };
         let y = full.top() + size.y + 5.;
-        let accent = if engine.ringing.is_empty() { cx.values.color("accent") } else { AMBER };
+        let ringing = !engine.ringing.is_empty();
+        let accent = cx.values.color("accent");
+        // Đang reo thì đảo màu: nền sáng, chữ tối.
+        let fg = if ringing { theme::contrast(accent) } else { accent };
         let rect = Rect::from_min_size(
             pos2(full.left() + 12., y - 12.),
             vec2((full.width() - 24.).max(1.), 24.),
         );
-        ui.painter().rect_filled(rect, 6., theme::tint(accent, 0.08));
+        ui.painter().rect_filled(rect, 6., theme::tint(accent, if ringing { 1.0 } else { 0.08 }));
         if !cx.preview {
             let response =
                 ui.interact(rect, ui.scope_id().with("alarm-link"), eframe::egui::Sense::click());
@@ -79,7 +82,7 @@ impl Clock {
                     "Quản lý báo thức",
                 )
             });
-            if response.hovered() || open {
+            if !ringing && (response.hovered() || open) {
                 ui.painter().rect_filled(rect, 6., theme::tint(accent, 0.11));
             }
             if response.clicked()
@@ -91,14 +94,14 @@ impl Clock {
                 ui.ctx().request_repaint();
             }
         }
-        theme::draw_icon(ui.painter(), rect.left_center() + vec2(8., 0.), 6., Icon::Alarm, accent);
-        let text_rect = rect.shrink2(vec2(21., 0.));
+        theme::draw_icon(ui.painter(), rect.left_center() + vec2(13., 0.), 6., Icon::Alarm, fg);
+        let text_rect = Rect::from_min_max(rect.min + vec2(26., 0.), rect.max - vec2(8., 0.));
         ui.painter().with_clip_rect(text_rect.intersect(ui.clip_rect())).text(
             text_rect.left_center(),
             Align2::LEFT_CENTER,
             label,
             theme::semibold(12.),
-            accent,
+            fg,
         );
         size.y += 26.;
         if !cx.preview && (!engine.ringing.is_empty() || !engine.missed.is_empty()) {
@@ -190,7 +193,8 @@ impl Widget for Clock {
     fn tick(&self, values: &Values) -> Tick {
         let e = &mut self.lock().engine;
         let now = Now::read();
-        let changed = e.tick(now);
+        let skipped = self.id == "clock" && !values.bool("alarms") && e.skip_alarms(now);
+        let changed = e.tick(now) || skipped;
         let tone = values.str("tone");
         let sound = (e.sounding(now) && tone != "off")
             .then(|| Sound { tone: tone.into(), volume: values.f32("volume") });
@@ -280,7 +284,7 @@ impl Widget for Clock {
                 period - now.ms.rem_euclid(period) + 4
             };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
-            return self.alarm_footer(ui, cx, size);
+            return if v.bool("alarms") { self.alarm_footer(ui, cx, size) } else { size };
         };
         if !cx.preview {
             let side = (scale * 23.).clamp(18., 32.);
@@ -307,7 +311,7 @@ impl Widget for Clock {
         }
         let ringing = engine.ringing.first();
         let alert = !cx.preview && (ringing.is_some() || !engine.missed.is_empty());
-        let accent = if alert { AMBER } else { v.color("accent") };
+        let accent = v.color("accent");
         let (icon, mut label, text) = match panel {
             Panel::Timer => {
                 let ms = engine.stopwatch.elapsed(now.ms);
@@ -430,6 +434,30 @@ impl Widget for Clock {
     }
 }
 
+/// Hình minh họa tĩnh cho card ở trang Thêm widget.
+pub fn thumbnail(ui: &Ui, mode: &str, area: Rect) {
+    let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    let c = area.center();
+    let clock = Clock::new("clock", "");
+    let stored = [("face".to_owned(), Value::from("analog"))].into();
+    let values = Values::resolve(&crate::widget::all_settings(&clock), &stored);
+    let line = Rect::from_center_size(c, vec2(area.width() - 24., 40.));
+    match mode {
+        "clock" => {
+            let look = Look::read("analog", &values);
+            let time = jiff::civil::date(2026, 1, 1).at(10, 9, 36, 0);
+            let size = faces::measure(&p, &look, time);
+            faces::paint(&p, &look, time, look.accent, c, (area.height() - 24.) / size.y);
+        }
+        "countdown" => {
+            faces::counter(&p, "04:59", "bahnschrift", 34., line, theme::TEXT);
+            let y = line.bottom() + 6.;
+            faces::progress(&p, c.x - 42., c.x + 42., y, 0.7, theme::ACCENT);
+        }
+        _ => faces::counter(&p, "00:12.48", "bahnschrift", 34., line, theme::TEXT),
+    }
+}
+
 fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
     let full = ui.max_rect();
     let side = (cx.values.f32("scale") * 23.).clamp(18., 32.);
@@ -536,7 +564,6 @@ fn countdown_view(ui: &mut Ui, cx: &mut Cx<'_>, e: &mut Engine, now: Now) -> Vec
                 continue;
             }
             let done = c.phase == Phase::Done;
-            let color = if done { AMBER } else { accent };
             let name = if done {
                 format!("Hết giờ · {}", c.name)
             } else if v.bool("show_target") {
@@ -554,7 +581,7 @@ fn countdown_view(ui: &mut Ui, cx: &mut Cx<'_>, e: &mut Engine, now: Now) -> Vec
             let label = v.bool("caption") || done;
             if label {
                 let center = pos2(r.left() + 9., r.top() + row * 0.23);
-                theme::draw_icon(p, center, 6. * scale, Icon::Countdown, color);
+                theme::draw_icon(p, center, 6. * scale, Icon::Countdown, accent);
                 let text = Rect::from_min_max(
                     center + vec2(12. * scale, -13. * scale),
                     pos2(r.right() - 58. * scale, center.y + 13. * scale),
@@ -564,7 +591,7 @@ fn countdown_view(ui: &mut Ui, cx: &mut Cx<'_>, e: &mut Engine, now: Now) -> Vec
                     Align2::LEFT_CENTER,
                     &name,
                     theme::semibold(12. * scale),
-                    color,
+                    accent,
                 );
             }
             let line = Rect::from_center_size(
@@ -581,7 +608,7 @@ fn countdown_view(ui: &mut Ui, cx: &mut Cx<'_>, e: &mut Engine, now: Now) -> Vec
                 if theme::primary(&mut buttons, "Bắt đầu lại", accent).clicked() {
                     restart = Some(i);
                 }
-                if buttons.button(RichText::new("Tắt").color(theme::IVORY)).clicked() {
+                if buttons.button(RichText::new("Tắt").color(theme::TEXT)).clicked() {
                     remove = Some(i);
                 }
             } else {

@@ -28,6 +28,11 @@ pub fn schema(id: &str) -> Vec<SettingGroup> {
         });
         all.push(group);
     }
+    // Dùng chung cho mọi đồng hồ, chỉnh ở trang Cài đặt.
+    all.push(SettingGroup::new(
+        "Báo thức",
+        vec![SettingField::new("alarms", "Bật báo thức", FieldKind::Toggle, true)],
+    ));
     all.push(SettingGroup::new(
         "Mặt đồng hồ",
         vec![SettingField::choice(
@@ -46,7 +51,7 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
             key,
             label,
             FieldKind::Color(
-                ["#F2F4F8", "#5EEAD4", "#F59E0B", "#93C5FD", "#F9A8D4"].map(String::from).to_vec(),
+                ["#DADADA", "#8F8F8F", "#5C5C5C", "#161616"].map(String::from).to_vec(),
             ),
             default.to_owned(),
         )
@@ -59,12 +64,12 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
             FieldKind::Slider { min: 0.7, max: 2.5, step: 0.05, percent: true },
             1.0,
         ),
-        color("accent", "Màu nhấn", "#5EEAD4"),
+        color("accent", "Màu nhấn", "#DADADA"),
     ];
     let mut format = vec![];
     if matches!(face, "timer" | "countdown") {
         style.push(F::choice("font", "Phông chữ số", theme::DIGIT_FONTS));
-        style.push(color("digits", "Màu chữ số", "#F2F4F8"));
+        style.push(color("digits", "Màu chữ số", "#DADADA"));
         style.push(F::new("caption", "Hiện nhãn", FieldKind::Toggle, true));
         let option = match face {
             "timer" => F::new("precision", "Hiện phần trăm giây", FieldKind::Toggle, true),
@@ -98,7 +103,7 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
         format.push(F::choice("hours", "Định dạng giờ", &[("24", "24 giờ"), ("12", "12 giờ")]));
     }
     for (key, label, default) in
-        [("hour", "giờ", "#F2F4F8"), ("minute", "phút", "#F2F4F8"), ("second", "giây", "#5EEAD4")]
+        [("hour", "giờ", "#DADADA"), ("minute", "phút", "#DADADA"), ("second", "giây", "#8F8F8F")]
     {
         let prefix = if analog { "Màu kim" } else { "Màu chữ" };
         style.push(color(key, &format!("{prefix} {label}"), default));
@@ -111,7 +116,7 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     ));
     if face == "date" {
         style.push(F::choice("date_font", "Phông chữ ngày", theme::DIGIT_FONTS));
-        style.push(color("date_color", "Màu ngày", "#98A0AE"));
+        style.push(color("date_color", "Màu ngày", "#8F8F8F"));
         format.push(F::choice(
             "date_format",
             "Ngày",

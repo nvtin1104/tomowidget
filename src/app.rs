@@ -718,7 +718,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_has_clock_and_list_pages() {
+    fn sidebar_adds_groups_and_removes_items() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
         crate::theme::install(&ctx);
@@ -755,12 +755,19 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        // Bấm lần lượt: thêm đồng hồ, quay lại danh sách, mở lại mục, sang trang Đồng hồ.
+        // Danh sách trống thì mở thẳng trang Thêm widget.
+        draw(vec![]);
+        assert!(draw(vec![]).iter().any(|(t, _)| t == "Chưa có widget"));
+        // Đếm ngược mới nằm trong nhóm ẩn; xóa mục đang mở thì quay về đồng hồ.
         for (click, expected) in [
-            ("+  Đồng hồ", "‹  Danh sách widget"),
-            ("‹  Danh sách widget", "Tùy chỉnh"),
-            ("Tùy chỉnh", "Mặt đồng hồ"),
-            ("Đồng hồ", "Thêm widget"),
+            ("Đồng hồ", "Mặt đồng hồ"),
+            ("Cài đặt", "Khởi động cùng Windows"),
+            ("Báo thức", "Chưa có báo thức"),
+            ("Đồng hồ 1", "Mặt đồng hồ"),
+            ("Thêm widget", "Chọn loại bạn muốn đặt lên desktop."),
+            ("Đếm ngược", "Đã ẩn"),
+            ("Xóa", "Xác nhận xóa"),
+            ("Xác nhận xóa", "Mặt đồng hồ"),
         ] {
             draw(vec![]);
             let pos = draw(vec![])
@@ -784,6 +791,20 @@ mod tests {
             assert!(texts.iter().any(|(t, _)| t == expected), "{click}: {texts:?}");
         }
         assert_eq!(app.shared.widget_config("clock").copies.len(), 1);
+        assert!(app.shared.widget_config("timer").copies.is_empty());
+
+        // Tắt báo thức thì tab biến mất và trang đang mở không bị trống.
+        app.shared.edit(&ctx, "clock", |c| {
+            c.shared.values.insert("alarms".into(), false.into());
+        });
+        let mut frame = ctx.run_ui(Default::default(), |ui| crate::manager::show(&mut app, ui));
+        frame.textures_delta.clear();
+        assert!(
+            !frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Báo thức"))
+        );
     }
 
     #[test]
@@ -925,7 +946,7 @@ mod tests {
             start_hidden: false,
             _tray: None,
         };
-        for (id, expected) in [("clock", "Báo thức chung"), ("timer", "Bấm giờ")] {
+        for (id, expected) in [("clock", "Mặt đồng hồ"), ("timer", "Bấm giờ")] {
             let mut key = String::new();
             app.shared.edit(&ctx, id, |c| key = c.add(Default::default(), "Kiểm tra"));
             *lock(&app.shared.focus) = Some((id.into(), key));

@@ -1,7 +1,7 @@
 //! Vẽ mặt đồng hồ. Chữ số nằm trong ô rộng bằng nhau để không nhảy khi đổi giây.
 
 use super::settings::Look;
-use crate::theme::{self, IVORY, MUTED};
+use crate::theme::{self, MUTED, TEXT};
 use eframe::egui::{Color32, FontId, Painter, Pos2, Stroke, Vec2, pos2, vec2};
 use jiff::civil::DateTime;
 use std::f32::consts::TAU;
@@ -22,9 +22,9 @@ impl<'a> Digits<'a> {
         let font = theme::digits(name, size);
         let mut cell = 0.0_f32;
         for d in '0'..='9' {
-            cell = cell.max(p.layout_no_wrap(d.into(), font.clone(), IVORY).size().x);
+            cell = cell.max(p.layout_no_wrap(d.into(), font.clone(), TEXT).size().x);
         }
-        let zero = p.layout_no_wrap("0".into(), font.clone(), IVORY).mesh_bounds;
+        let zero = p.layout_no_wrap("0".into(), font.clone(), TEXT).mesh_bounds;
         Self { p, font, cell, cap_top: zero.top(), cap_bottom: zero.bottom() }
     }
 
@@ -98,7 +98,7 @@ fn paint_digital(
         side_w = small.run(&seconds, 0.0, 0.0, None);
     }
     if look.twelve_hour {
-        let g = p.layout_no_wrap(half.into(), half_font.clone(), IVORY);
+        let g = p.layout_no_wrap(half.into(), half_font.clone(), TEXT);
         side_w = side_w.max(g.size().x);
     }
     let gap = if side_w > 0.0 { size * 0.14 } else { 0.0 };
@@ -160,7 +160,7 @@ fn paint_analog(p: &Painter, look: &Look<'_>, t: DateTime, accent: Color32, c: P
                 eframe::egui::Align2::CENTER_CENTER,
                 label,
                 theme::semibold(r * 0.16),
-                IVORY,
+                TEXT,
             );
         }
     }
@@ -171,7 +171,7 @@ fn paint_analog(p: &Painter, look: &Look<'_>, t: DateTime, accent: Color32, c: P
         let turn = i as f32 / 60.0;
         let (from, color, w) = match i {
             0 => (0.84, accent, 0.030),
-            i if i % 15 == 0 => (0.86, IVORY, 0.026),
+            i if i % 15 == 0 => (0.86, TEXT, 0.026),
             i if i % 5 == 0 => (0.90, theme::white(130), 0.020),
             _ => (0.95, theme::white(46), 0.014),
         };
@@ -199,8 +199,8 @@ fn paint_analog(p: &Painter, look: &Look<'_>, t: DateTime, accent: Color32, c: P
             Stroke::new((0.02 * r).max(1.0), v.color("second")),
         );
     }
-    p.circle_filled(c, r * 0.065, if look.seconds { accent } else { IVORY });
-    p.circle_filled(c, r * 0.025, theme::OBSIDIAN);
+    p.circle_filled(c, r * 0.065, if look.seconds { accent } else { TEXT });
+    p.circle_filled(c, r * 0.025, theme::contrast(if look.seconds { accent } else { TEXT }));
 }
 
 pub fn date_text(format: &str, t: DateTime) -> String {

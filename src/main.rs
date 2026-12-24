@@ -5,6 +5,7 @@ compile_error!("TomoWidget hiện chỉ hỗ trợ Windows.");
 
 mod app;
 mod config;
+mod logo;
 mod manager;
 mod platform;
 mod sound;
@@ -30,7 +31,7 @@ fn main() -> eframe::Result {
         // glow chọn định dạng pixel theo cửa sổ gốc, nên cửa sổ gốc cũng phải trong suốt.
         .with_transparent(true)
         .with_visible(!start_hidden)
-        .with_icon(IconData { rgba: tray::logo(64), width: 64, height: 64 });
+        .with_icon(IconData { rgba: logo::rgba(64), width: 64, height: 64 });
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,
