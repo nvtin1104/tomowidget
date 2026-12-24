@@ -13,6 +13,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
@@ -115,6 +118,21 @@ pub fn cursor() -> Option<(i32, i32)> {
     // SAFETY: con trỏ hợp lệ.
     unsafe { GetCursorPos(&mut p) }.ok()?;
     Some((p.x, p.y))
+}
+
+pub enum Press {
+    Mouse,
+    Escape,
+}
+
+/// Nút chuột hoặc phím Esc đang nhấn, hoặc đã nhấn kể từ lần hỏi trước, ở bất kỳ cửa sổ nào.
+pub fn take_press() -> Option<Press> {
+    // SAFETY: không có tham số con trỏ. Hỏi đủ mọi phím để xóa dấu đã nhấn của từng phím.
+    let hit = |keys: &[VIRTUAL_KEY]| {
+        keys.iter().fold(false, |any, k| any | (unsafe { GetAsyncKeyState(k.0.into()) } != 0))
+    };
+    let (mouse, escape) = (hit(&[VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]), hit(&[VK_ESCAPE]));
+    if escape { Some(Press::Escape) } else { mouse.then_some(Press::Mouse) }
 }
 
 #[derive(Clone, Copy)]

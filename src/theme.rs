@@ -352,6 +352,7 @@ pub enum Icon {
     Next,
     Back,
     Trash,
+    Hide,
     Check,
     Snooze,
 }
@@ -458,6 +459,12 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
         Icon::Back => line(&[(0.4, -0.85), (-0.45, 0.0), (0.4, 0.85)]),
         Icon::Check => line(&[(-0.8, 0.05), (-0.25, 0.6), (0.8, -0.55)]),
         Icon::Snooze => line(&[(-0.6, -0.7), (0.6, -0.7), (-0.6, 0.7), (0.6, 0.7)]),
+        Icon::Hide => {
+            arc(0.0, 0.75, 1.2, 1.22 * PI, 1.78 * PI);
+            arc(0.0, -0.75, 1.2, 0.22 * PI, 0.78 * PI);
+            p.circle_stroke(c, r * 0.3, s);
+            line(&[(-0.8, 0.85), (0.8, -0.85)]);
+        }
         Icon::Trash => {
             line(&[(-0.8, -0.6), (0.8, -0.6)]);
             line(&[(-0.3, -0.6), (-0.3, -0.95), (0.3, -0.95), (0.3, -0.6)]);

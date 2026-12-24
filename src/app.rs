@@ -3,6 +3,7 @@
 
 use crate::config::{self, Config, WidgetConfig};
 use crate::i18n::{self, Lang};
+use crate::menu::{self, Menu};
 use crate::platform::windows::{self as win, Instance, Monitor, PxRect, Window};
 use crate::sound::Speaker;
 use crate::tray::{self, Command};
@@ -31,6 +32,8 @@ pub struct Shared {
     instances: Mutex<Instances>,
     bounds: Mutex<HashMap<Key, (String, PxRect, bool)>>,
     pub focus: Mutex<Option<Key>>,
+    /// Menu chuột phải đang mở trên desktop.
+    menu: Mutex<Option<Menu>>,
     saving: Mutex<()>,
     config: Mutex<Config>,
     monitors: Mutex<Vec<Monitor>>,
@@ -51,6 +54,7 @@ impl Shared {
             instances: Mutex::default(),
             bounds: Mutex::default(),
             focus: Mutex::default(),
+            menu: Mutex::default(),
             saving: Mutex::default(),
             config: Mutex::new(config),
             monitors: Mutex::new(monitors),
@@ -163,7 +167,10 @@ impl Shared {
         self.dirty.store(true, Relaxed);
         self.repaint(ctx);
     }
-    fn repaint(&self, ctx: &Context) {
+    pub fn menu(&self) -> MutexGuard<'_, Option<Menu>> {
+        lock(&self.menu)
+    }
+    pub fn repaint(&self, ctx: &Context) {
         // request_repaint_of tạo viewport mặc định nếu ID chưa được đăng ký.
         // Chỉ cửa sổ gốc được lên lịch vẽ cho các widget sau khi đăng ký chúng.
         self.redraw_widgets.store(true, Relaxed);
@@ -295,6 +302,7 @@ impl App {
                 }
             }
         }
+        menu::show(&self.shared, ctx);
         lock(&self.shared.bounds).retain(|k, _| alive.contains(k));
         self.windows.retain(|k, _| visible.contains(k));
     }
@@ -474,6 +482,11 @@ impl Host {
                     self.shared.set_shared(&ctx, &id, key, value);
                 }
             }
+        }
+
+        if !cx.editing && ui.input(|i| i.pointer.secondary_clicked()) {
+            *self.shared.menu() = Menu::open(&id, &self.source);
+            self.shared.repaint(&ctx);
         }
 
         let Some(window) = place.window else { return };

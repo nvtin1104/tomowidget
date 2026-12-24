@@ -258,6 +258,9 @@ fn entry_row(shared: &Shared, state: &mut State, ui: &mut Ui, e: &Entry, selecte
     if r.clicked() {
         state.page = Some(Page::Item(e.id.0.clone(), e.id.1.clone()));
     }
+    if crate::menu::row(&r) {
+        shared.remove_item(ui.ctx(), &e.id.0, &e.id.1);
+    }
 }
 
 fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {

@@ -8,6 +8,7 @@ mod config;
 mod i18n;
 mod logo;
 mod manager;
+mod menu;
 mod platform;
 mod sound;
 mod theme;
