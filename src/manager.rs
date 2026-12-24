@@ -540,7 +540,7 @@ fn relevant(key: &str, v: &Values) -> bool {
     }
 }
 
-/// Lưới mẫu có sẵn, mỗi ô là ảnh thật của widget với mẫu đó.
+/// Hàng mẫu có sẵn cuộn ngang, mỗi ô là ảnh thật của widget với mẫu đó.
 fn templates(
     shared: &Shared,
     ui: &mut Ui,
@@ -550,7 +550,8 @@ fn templates(
     values: &Values,
 ) {
     const GAP: f32 = 10.;
-    const COLUMNS: usize = 4;
+    /// Lẻ để ô cuối bị cắt dở, cho thấy còn cuộn được.
+    const SHOWN: f32 = 4.35;
     let all = w.templates();
     if all.is_empty() {
         return;
@@ -578,21 +579,39 @@ fn templates(
         }
     });
     ui.add_space(2.);
-    let width = ((ui.available_width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32).floor();
-    for row in options.chunks(COLUMNS) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            for (template, selected, look) in row {
-                if template_card(ui, w, width, &template.name, *selected, look) {
-                    shared.edit(ui.ctx(), &id, |c| {
-                        if let Some(item) = c.copies.get_mut(source) {
-                            template.apply(&own, &mut item.values);
-                        }
-                    });
-                }
-            }
-        });
+    let room = ui.available_width();
+    let width = ((room - GAP * SHOWN.floor()) / SHOWN).floor();
+    let mut area = ScrollArea::horizontal()
+        .id_salt(("templates", &id, source))
+        .auto_shrink([false, true])
+        .scroll_source(egui::scroll_area::ScrollSource::ALL)
+        // Chừa chỗ cho thanh cuộn để nó không đè lên tên mẫu.
+        .content_margin(egui::Margin { bottom: 10, ..Default::default() });
+    // Lần đầu mở trang thì đưa mẫu đang dùng vào giữa.
+    let opened = egui::Id::unique(("templates-opened", &id, source));
+    if !ui.data(|d| d.get_temp(opened).unwrap_or(false)) {
+        ui.data_mut(|d| d.insert_temp(opened, true));
+        let at = options.iter().position(|(_, same, _)| *same).unwrap_or(0) as f32;
+        area = area.horizontal_scroll_offset((at * (width + GAP) - (room - width) / 2.).max(0.));
     }
+    ui.scope(|ui| {
+        // Bánh xe chuột thường cũng cuộn ngang; tới mép thì trang cuộn tiếp.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        area.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for (template, selected, look) in &options {
+                    if template_card(ui, w, width, &template.name, *selected, look) {
+                        shared.edit(ui.ctx(), &id, |c| {
+                            if let Some(item) = c.copies.get_mut(source) {
+                                template.apply(&own, &mut item.values);
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    });
 }
 
 fn template_card(
