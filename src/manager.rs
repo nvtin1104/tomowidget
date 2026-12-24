@@ -345,8 +345,7 @@ fn switch_row(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) -> bool {
 fn add(shared: &Shared, ui: &Ui, state: &mut State, id: &str, label: &str) {
     let screen =
         shared.monitors().into_iter().find(|m| m.primary).map(|m| m.id).unwrap_or_default();
-    let item =
-        crate::config::CopyConfig { screen, visible: id != "countdown", ..Default::default() };
+    let item = crate::config::CopyConfig { screen, visible: true, ..Default::default() };
     let mut key = String::new();
     shared.edit(ui.ctx(), id, |c| key = c.add(item, label));
     state.page = Some(Page::Item(id.into(), key));
@@ -410,7 +409,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     ui.painter().rect_stroke(area, theme::RADIUS, theme::hairline(), StrokeKind::Inside);
     let corners = area.shrink(10.);
     if instance.preview_controls(ui, corners, &values) {
-        if instance.save_state()["stopwatch"]["started"].is_number() && !on {
+        if instance.running() && !on {
             shared.set_copy(ui.ctx(), &m.id, source, true);
         }
         shared.state_changed(ui.ctx());
@@ -444,31 +443,12 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 });
             });
         } else if m.id == "countdown" {
-            heading(ui, "Đếm ngược");
-            if !on {
-                ui.label(RichText::new("Widget tự hiện khi bắt đầu.").size(12.).color(TEXT));
+            heading(ui, "Thời gian");
+            let mut cx =
+                Cx { values: &values, editing: false, preview: false, actions: Vec::new() };
+            if instance.controls(ui, &mut cx) {
+                shared.state_changed(ui.ctx());
             }
-            theme::card().show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let before = instance.has_countdowns();
-                let mut cx =
-                    Cx { values: &values, editing: false, preview: false, actions: Vec::new() };
-                if instance.controls(ui, &mut cx) {
-                    if !before
-                        && let Some(label) = instance.save_state()["countdowns"][0]["name"].as_str()
-                        && label != "Đếm ngược"
-                    {
-                        shared.edit(ui.ctx(), &m.id, |c| {
-                            c.copies.get_mut(source).unwrap().name = label.to_owned()
-                        });
-                    }
-                    let running = instance.has_countdowns();
-                    if running != before || (running && !on) {
-                        shared.set_copy(ui.ctx(), &m.id, source, running);
-                    }
-                    shared.state_changed(ui.ctx());
-                }
-            });
         }
         for group in std::iter::once(window_settings()).chain(w.display_settings(&values)) {
             if m.id == "clock" && group.fields.iter().any(|f| f.key == "tone") {
@@ -478,7 +458,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             theme::card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 for f in &group.fields {
-                    if (f.key == "window.edge" && !values.bool("window.border"))
+                    if (f.key == "show_target" && !values.bool("caption"))
+                        || (f.key == "window.edge" && !values.bool("window.border"))
                         || (matches!(f.key.as_str(), "second" | "motion")
                             && !values.bool("seconds"))
                     {

@@ -56,7 +56,7 @@ impl Timer {
         };
         let target = now.local.checked_add(SignedDuration::from_millis(left)).ok()?;
         let start = target.checked_sub(SignedDuration::from_millis(total)).ok()?;
-        Some(Countdown { phase, name: name.into(), start, target })
+        Some(Countdown { phase, name: name.into(), start, target, fixed: false })
     }
 }
 
@@ -115,6 +115,9 @@ pub struct Countdown {
     pub name: String,
     pub start: DateTime,
     pub target: DateTime,
+    /// Đếm tới một ngày giờ cố định, nên đích không dời khi dừng hay chạy lại.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,9 +130,29 @@ pub enum Phase {
     Done,
 }
 impl Countdown {
-    /// Khi chạy tiếp, dời cả hai mốc theo thời gian đã dừng để thanh tiến trình không nhảy.
-    pub fn toggle_pause(&mut self, now: Now) {
+    pub fn new(now: Now) -> Self {
+        let mut c = Self {
+            phase: Phase::Ready,
+            name: String::new(),
+            start: now.local,
+            target: now.local,
+            fixed: false,
+        };
+        c.set_duration(5 * 60, now);
+        c
+    }
+
+    pub fn set_duration(&mut self, seconds: i64, now: Now) {
+        if let Ok(target) = now.local.checked_add(SignedDuration::from_secs(seconds)) {
+            (self.start, self.target, self.fixed) = (now.local, target, false);
+        }
+    }
+
+    /// Chạy, dừng hoặc chạy tiếp. Khi chạy tiếp, dời cả hai mốc theo thời gian đã dừng để
+    /// thanh tiến trình không nhảy.
+    pub fn toggle(&mut self, now: Now) {
         match self.phase {
+            Phase::Running if self.fixed => self.phase = Phase::Ready,
             Phase::Running => self.phase = Phase::Paused(now.local),
             Phase::Paused(since) => {
                 let gap = since.duration_until(now.local);
@@ -139,20 +162,28 @@ impl Countdown {
                     (self.start, self.target, self.phase) = (start, target, Phase::Running);
                 }
             }
-            Phase::Ready | Phase::Done => {}
+            Phase::Ready | Phase::Done => {
+                self.reset(now);
+                if self.left(now) > 0 {
+                    self.phase = Phase::Running;
+                }
+            }
         }
     }
-    pub fn start_again(&mut self, now: Now) {
-        let duration = self.start.duration_until(self.target);
-        if let Ok(end) = now.local.checked_add(duration) {
+
+    /// Về lại đủ thời lượng và chờ bấm bắt đầu.
+    pub fn reset(&mut self, now: Now) {
+        if self.fixed {
             self.start = now.local;
-            self.target = end;
-            self.phase = Phase::Running;
+        } else {
+            self.set_duration(millis_between(self.start, self.target) / 1000, now);
         }
+        self.phase = Phase::Ready;
     }
     pub fn left(&self, now: Now) -> i64 {
         match self.phase {
             Phase::Done => 0,
+            Phase::Ready if self.fixed => millis_between(now.local, self.target).max(0),
             Phase::Ready => millis_between(self.start, self.target),
             Phase::Running => millis_between(now.local, self.target).max(0),
             Phase::Paused(since) => millis_between(since, self.target).max(0),
@@ -235,6 +266,14 @@ fn stopwatch_excludes_paused_time() {
 }
 
 impl Engine {
+    /// Mỗi widget đếm ngược có đúng một bộ đếm; mục mới bắt đầu với 5 phút.
+    pub fn countdown(&mut self, now: Now) -> &mut Countdown {
+        if self.countdowns.is_empty() {
+            self.countdowns.push(Countdown::new(now));
+        }
+        &mut self.countdowns[0]
+    }
+
     /// Báo mọi thứ đã tới giờ. Trả về `true` nếu có gì thay đổi.
     pub fn tick(&mut self, now: Now) -> bool {
         let mut due: Vec<(String, Option<AlarmSound>, i64)> = Vec::new();
@@ -452,13 +491,13 @@ mod tests {
         let old = Timer::Running { end: at(23, 8, 0, 10).ms, total: 10_000 };
         let c = old.into_countdown("Trà", at(23, 8, 0, 0)).unwrap();
         let mut e = Engine { countdowns: vec![c], ..Default::default() };
-        e.countdowns[0].toggle_pause(at(23, 8, 0, 4));
+        e.countdowns[0].toggle(at(23, 8, 0, 4));
         let later = at(23, 9, 0, 0);
         assert!(!e.tick(later));
         assert_eq!(e.countdowns[0].left(later), 6_000);
         assert!((e.countdowns[0].fraction(later) - 0.6).abs() < 1e-6);
         e = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
-        e.countdowns[0].toggle_pause(later);
+        e.countdowns[0].toggle(later);
         assert!((e.countdowns[0].fraction(later) - 0.6).abs() < 1e-6);
         assert!(!e.tick(at(23, 9, 0, 5)));
         assert!(e.tick(at(23, 9, 0, 6)));
@@ -521,6 +560,7 @@ mod tests {
             name: "Giáng sinh".into(),
             start: at(23, 0, 0, 0).local,
             target: at(25, 0, 0, 0).local,
+            fixed: false,
         };
         let mut e = Engine { countdowns: vec![countdown], ..Default::default() };
         let half = at(24, 0, 0, 0);
@@ -530,7 +570,7 @@ mod tests {
         assert!(sounding(&e, at(25, 0, 0, 0)));
         assert!(!e.tick(at(25, 0, 0, 1)));
         assert_eq!(e.countdowns[0].phase, Phase::Done);
-        e.countdowns[0].start_again(at(25, 1, 0, 0));
+        e.countdowns[0].toggle(at(25, 1, 0, 0));
         assert_eq!(e.countdowns[0].target, at(27, 1, 0, 0).local);
         assert!(!sounding(&e, at(25, 1, 0, 1)));
     }
@@ -543,6 +583,7 @@ mod tests {
             start: start.local,
             target: at(23, 10, 0, 5).local,
             phase: Phase::Running,
+            fixed: false,
         };
         let mut saved = serde_json::to_value(&c).unwrap();
         saved.as_object_mut().unwrap().remove("phase");
@@ -560,11 +601,28 @@ mod tests {
         assert_eq!(e.countdowns[1].left(now), 4000);
         assert_eq!(e.countdowns[2].left(now), 5000);
         assert!(sounding(&e, now));
-        e.countdowns[0].start_again(now);
+        e.countdowns[0].toggle(now);
         assert_eq!(e.countdowns[0].left(now), 5000);
         assert!(!sounding(&e, now));
         assert_eq!(e, serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap());
     }
+    #[test]
+    fn reset_keeps_the_duration_but_never_moves_a_fixed_date() {
+        let mut c = Countdown::new(at(23, 8, 0, 0));
+        c.toggle(at(23, 8, 0, 0));
+        c.toggle(at(23, 8, 1, 0));
+        c.reset(at(23, 8, 2, 0));
+        assert_eq!((c.phase, c.left(at(23, 9, 0, 0))), (Phase::Ready, 300_000));
+
+        (c.fixed, c.target) = (true, at(24, 0, 0, 0).local);
+        c.toggle(at(23, 12, 0, 0));
+        c.toggle(at(23, 18, 0, 0));
+        assert_eq!((c.phase, c.left(at(23, 23, 0, 0))), (Phase::Ready, 3_600_000));
+        c.toggle(at(24, 1, 0, 0));
+        assert_eq!(c.phase, Phase::Ready, "đích đã qua thì không chạy");
+        assert_eq!(c.target, at(24, 0, 0, 0).local);
+    }
+
     #[test]
     fn formats_round_up() {
         assert_eq!(duration_text(1), "00:00:01");

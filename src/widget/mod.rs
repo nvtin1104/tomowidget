@@ -120,6 +120,10 @@ impl Values {
             self.0.insert("scale".into(), max.into());
         }
     }
+    /// Thêm giá trị do app cấp, không nằm trong cài đặt.
+    pub fn set(&mut self, key: &str, value: impl Into<Value>) {
+        self.0.insert(key.into(), value.into());
+    }
     pub fn resolve(groups: &[SettingGroup], stored: &BTreeMap<String, Value>) -> Self {
         Self(
             groups
@@ -175,7 +179,6 @@ impl SettingField {
 #[derive(Clone, Debug)]
 pub enum Action {
     OpenSettings,
-    HideCopy,
     /// Dữ liệu riêng của widget đã đổi, cần lưu.
     StateChanged,
     /// Đổi giá trị cài đặt dùng chung cho mọi mục cùng loại.
@@ -214,7 +217,8 @@ pub trait Widget: Send + Sync {
     fn display_settings(&self, _values: &Values) -> Vec<SettingGroup> {
         self.settings()
     }
-    fn has_countdowns(&self) -> bool {
+    /// Đang chạy, tạm dừng hoặc đã hết giờ.
+    fn running(&self) -> bool {
         false
     }
     fn controls(&self, _ui: &mut Ui, _cx: &mut Cx<'_>) -> bool {

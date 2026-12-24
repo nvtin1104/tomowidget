@@ -92,11 +92,15 @@ impl Shared {
     pub fn values(&self, w: &dyn Widget, source: &str) -> Values {
         let cfg = lock(&self.config);
         let mut stored = Default::default();
+        let mut name = String::new();
         if let Some(group) = cfg.widgets.get(&w.manifest().id) {
             stored = group.copies.get(source).map(|c| c.values.clone()).unwrap_or_default();
             stored.extend(group.shared.values.clone());
+            name = group.copies.get(source).map(|c| c.name.clone()).unwrap_or_default();
         }
-        Values::resolve(&widget::all_settings(w), &stored)
+        let mut values = Values::resolve(&widget::all_settings(w), &stored);
+        values.set("item.name", name);
+        values
     }
     /// Sửa cấu hình của một widget, hẹn lưu và vẽ lại mọi cửa sổ.
     pub fn edit(&self, ctx: &Context, id: &str, f: impl FnOnce(&mut WidgetConfig)) {
@@ -434,7 +438,6 @@ impl Host {
         let size = self.widget.ui(ui, &mut cx);
         for action in cx.actions {
             match action {
-                Action::HideCopy => self.shared.set_copy(&ctx, &id, &self.source, false),
                 Action::OpenSettings => {
                     *lock(&self.shared.focus) = Some((id.clone(), self.source.clone()));
                     self.shared.open.store(true, Relaxed);
@@ -589,17 +592,15 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
         "analog" => (area.height() - 14.) / 150.,
         "date" => (area.height() - 14.) / 96.,
         "minimal" => (area.height() - 14.) / 72.,
-        _ if w.manifest().id == "timer" => (area.height() - 14.) / 66.,
-        _ => (area.height() - 14.) / 94.,
+        _ if values.bool("caption") => (area.height() - 14.) / 86.,
+        _ => (area.height() - 14.) / 66.,
     };
     let fit = if w.manifest().id == "clock" {
         max_scale * (area.height() - 40.) / (area.height() - 14.)
     } else {
         max_scale
     };
-    values.limit_scale(
-        fit.min((area.width() - 28.) / if w.manifest().id == "countdown" { 290. } else { 226. }),
-    );
+    values.limit_scale(fit.min((area.width() - 28.) / 226.));
     let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let rect = eframe::egui::Rect::from_center_size(area.center(), size);
@@ -749,14 +750,14 @@ mod tests {
         // Danh sách trống thì mở thẳng trang Thêm widget.
         draw(vec![]);
         assert!(draw(vec![]).iter().any(|(t, _)| t == "Chưa có widget"));
-        // Đếm ngược mới nằm trong nhóm ẩn; xóa mục đang mở thì quay về đồng hồ.
+        // Xóa mục đang mở thì quay về đồng hồ.
         for (click, expected) in [
             ("Đồng hồ", "Mặt đồng hồ"),
             ("Cài đặt", "Khởi động cùng Windows"),
             ("Báo thức", "Chưa có báo thức"),
             ("Đồng hồ 1", "Mặt đồng hồ"),
             ("Thêm widget", "Chọn loại bạn muốn đặt lên desktop."),
-            ("Đếm ngược", "Đã ẩn"),
+            ("Đếm ngược", "Theo thời lượng"),
             ("Xóa", "Xác nhận xóa"),
             ("Xác nhận xóa", "Mặt đồng hồ"),
         ] {
@@ -855,7 +856,7 @@ mod tests {
         }
     }
     #[test]
-    fn countdown_start_and_stop_update_visibility() {
+    fn starting_a_hidden_countdown_shows_it() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
         crate::theme::install(&ctx);
@@ -887,7 +888,8 @@ mod tests {
             frame.textures_delta.clear();
             frame.shapes
         };
-        for (name, expected) in [("Thêm vào hàng chờ", false), ("Bắt đầu", true), ("Tắt", false)]
+        for (name, expected) in
+            [("Bắt đầu", true), ("Tạm dừng", true), ("Tiếp tục", true), ("Đặt lại", true)]
         {
             draw(vec![]);
             let shapes = draw(vec![]);

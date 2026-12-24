@@ -57,13 +57,13 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
         style.push(color("digits", "Màu chữ số", "#DADADA"));
         let option = match face {
             "timer" => F::new("precision", "Hiện phần trăm giây", FieldKind::Toggle, true),
-            _ => F::new("show_target", "Hiện ngày đích", FieldKind::Toggle, true),
+            _ => F::new("show_target", "Kèm ngày đích", FieldKind::Toggle, true),
         };
         style.push(option);
         if face == "timer" {
             return vec![SettingGroup::new("Giao diện", style)];
         }
-        style.push(F::new("caption", "Hiện nhãn", FieldKind::Toggle, true));
+        style.push(F::new("caption", "Hiện tên", FieldKind::Toggle, false));
         style.push(F::new("progress", "Thanh tiến trình", FieldKind::Toggle, true));
         return vec![SettingGroup::new("Giao diện", style), sound()];
     }

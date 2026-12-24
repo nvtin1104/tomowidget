@@ -1,6 +1,7 @@
 //! Widget đồng hồ.
 
 mod alarms;
+mod controls;
 pub(crate) mod engine;
 mod faces;
 mod panels;
@@ -8,10 +9,9 @@ mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Tick, Values, Widget};
 use crate::theme::{self, Icon, MUTED};
-use eframe::egui::{Align2, Color32, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
+use controls::Press;
+use eframe::egui::{Align2, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use engine::{Engine, Now, Phase, duration_text};
-use panels::Draft;
-use panels::Panel;
 use serde_json::Value;
 use settings::Look;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -24,7 +24,6 @@ const PANEL_PAD: f32 = 14.0;
 #[derive(Default)]
 struct Inner {
     engine: Engine,
-    draft: Draft,
     alarms: alarms::Draft,
     expanded: std::collections::HashSet<eframe::egui::ViewportId>,
 }
@@ -40,7 +39,7 @@ impl Clock {
         Self { inner: Mutex::default(), id, name }
     }
     fn alarm_footer(&self, ui: &mut Ui, cx: &mut Cx<'_>, mut size: Vec2) -> Vec2 {
-        let Inner { engine, expanded, alarms: draft, .. } = &mut *self.lock();
+        let Inner { engine, expanded, alarms: draft } = &mut *self.lock();
         let now = Now::read();
         let next =
             engine.alarms.iter().filter_map(|a| a.next.map(|at| (at, a))).min_by_key(|(at, _)| *at);
@@ -138,12 +137,35 @@ impl Clock {
         }
         size
     }
-    fn panel(&self) -> Option<Panel> {
-        match self.id {
-            "timer" => Some(Panel::Timer),
-            "countdown" => Some(Panel::Countdown),
-            _ => None,
+    fn toggle(&self, e: &mut Engine, now: Now) {
+        if self.id == "timer" {
+            e.stopwatch.toggle(now.ms);
+        } else {
+            e.countdown(now).toggle(now);
         }
+    }
+    fn reset(&self, e: &mut Engine, now: Now) {
+        if self.id == "timer" {
+            e.stopwatch = Default::default();
+        } else {
+            e.countdown(now).reset(now);
+        }
+    }
+    /// Gợn sáng và lớp nút phủ chung của đếm giờ và đếm ngược.
+    fn overlay(&self, ui: &mut Ui, cx: &mut Cx<'_>, area: Rect, t: f32, running: bool, now: Now) {
+        if cx.preview {
+            return;
+        }
+        controls::ripple(ui, ui.max_rect());
+        let (scale, accent) = (cx.values.f32("scale"), cx.values.color("accent"));
+        let engine = &mut self.lock().engine;
+        match controls::overlay(ui, area, scale, t, running, accent) {
+            Some(Press::Reset) => self.reset(engine, now),
+            Some(Press::Toggle) => self.toggle(engine, now),
+            Some(Press::Settings) => return cx.actions.push(Action::OpenSettings),
+            None => return,
+        }
+        cx.actions.push(Action::StateChanged);
     }
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
@@ -189,55 +211,64 @@ impl Widget for Clock {
         Tick { changed, sound }
     }
 
-    fn has_countdowns(&self) -> bool {
-        self.lock().engine.countdowns.iter().any(|c| c.phase != Phase::Ready)
+    fn running(&self) -> bool {
+        let e = &self.lock().engine;
+        e.stopwatch.started.is_some() || e.countdowns.iter().any(|c| c.phase != Phase::Ready)
     }
     fn controls(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> bool {
-        let accent = cx.values.color("accent");
-        let Inner { engine, draft, alarms: alarm_draft, .. } = &mut *self.lock();
+        let Inner { engine, alarms, .. } = &mut *self.lock();
         let now = Now::read();
+        if self.id == "countdown" {
+            return panels::countdown(ui, engine.countdown(now), now);
+        }
         let mut changed = false;
         if !engine.ringing.is_empty() || !engine.missed.is_empty() {
             changed = panels::alert(ui, engine, now);
             ui.separator();
         }
-        changed |= match self.panel() {
-            Some(panel) => panels::show(ui, panel, engine, draft, now, accent),
-            None => alarms::show(ui, engine, alarm_draft, now, cx, false),
-        };
-        if engine.countdowns.iter().any(|c| c.phase == Phase::Running) {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
-        changed
+        changed | alarms::show(ui, engine, alarms, now, cx, false)
     }
 
     fn preview_controls(&self, ui: &mut Ui, area: Rect, v: &Values) -> bool {
         use eframe::egui::{Align, Layout};
-        if self.id != "timer" {
+        if self.id == "clock" {
             return false;
         }
         let now = Now::read();
-        let watch = &mut self.lock().engine.stopwatch;
-        let running = watch.started.is_some();
-        let elapsed = watch.elapsed(now.ms) > 0;
+        let engine = &mut self.lock().engine;
+        // (nhãn nút chính, bấm được, có gì để đặt lại)
+        let (name, enabled, dirty) = if self.id == "timer" {
+            let elapsed = engine.stopwatch.elapsed(now.ms) > 0;
+            match (engine.stopwatch.started.is_some(), elapsed) {
+                (true, _) => ("Tạm dừng", true, true),
+                (false, true) => ("Tiếp tục", true, true),
+                (false, false) => ("Bắt đầu", true, false),
+            }
+        } else {
+            let c = engine.countdown(now);
+            match c.phase {
+                Phase::Ready => ("Bắt đầu", c.left(now) > 0, false),
+                Phase::Running if c.fixed => ("Dừng", true, true),
+                Phase::Running => ("Tạm dừng", true, true),
+                Phase::Paused(_) => ("Tiếp tục", true, true),
+                Phase::Done => ("Bắt đầu lại", !c.fixed, true),
+            }
+        };
         let mut changed = false;
         let mut left =
             ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::left_to_right(Align::Max)));
-        if left.add_enabled(elapsed, theme::solid_button("Đặt lại")).clicked() {
-            *watch = Default::default();
+        if left.add_enabled(dirty, theme::solid_button("Đặt lại")).clicked() {
+            self.reset(engine, now);
             changed = true;
         }
         let mut right =
             ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Max)));
-        let name = match (running, elapsed) {
-            (true, _) => "Tạm dừng",
-            (false, true) => "Tiếp tục",
-            (false, false) => "Bắt đầu",
-        };
-        if theme::primary(&mut right, name, v.color("accent")).clicked() {
-            watch.toggle(now.ms);
-            changed = true;
-        }
+        right.add_enabled_ui(enabled, |ui| {
+            if theme::primary(ui, name, v.color("accent")).clicked() {
+                self.toggle(engine, now);
+                changed = true;
+            }
+        });
         changed
     }
 
@@ -247,7 +278,7 @@ impl Widget for Clock {
         let scale = v.f32("scale");
         let full = ui.max_rect();
         let p = ui.painter().clone();
-        let Some(panel) = self.panel() else {
+        if self.id == "clock" {
             let look = Look::read(v.str("face"), v);
             let face = faces::measure(&p, &look, now.local);
             let pad = vec2(20., 17.) * scale;
@@ -279,62 +310,31 @@ impl Widget for Clock {
             };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
             return if v.bool("alarms") { self.alarm_footer(ui, cx, size) } else { size };
-        };
-        let mut inner = self.lock();
-        let engine = &mut inner.engine;
-        if panel == Panel::Countdown {
-            return countdown_view(ui, cx, engine, now);
         }
-        let accent = v.color("accent");
-        let ms = engine.stopwatch.elapsed(now.ms);
-        let running = engine.stopwatch.started.is_some();
+        let t = if cx.preview { 0. } else { controls::reveal(ui, full) };
+        if self.id == "countdown" {
+            return self.countdown_view(ui, cx, t, now);
+        }
+        let (ms, running) = {
+            let watch = &self.lock().engine.stopwatch;
+            (watch.elapsed(now.ms), watch.started.is_some())
+        };
         let mut text = format!("{:02}:{:02}:{:02}", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60);
         if v.bool("precision") {
             text.push_str(&format!(".{:02}", ms / 10 % 100));
         }
         // Chỉ có chữ số. Nút điều khiển phủ lên khi di chuột.
         let size = vec2(if v.bool("precision") { 214. } else { 172. }, 66.) * scale;
-        let digits = Rect::from_min_size(full.min, size);
-        let color = v.color("digits");
-        faces::counter(&p, &text, v.str("font"), 34. * scale, digits.shrink(14. * scale), color);
-        if !cx.preview && ui.rect_contains_pointer(full) {
-            let shade = v.color("window.background").gamma_multiply(0.86);
-            p.rect_filled(full, v.f32("window.radius"), shade);
-            let side = 34. * scale;
-            let slot = |i: f32| {
-                let center = full.center() + vec2(i * 48. * scale, 0.);
-                Rect::from_center_size(center, Vec2::splat(side))
-            };
-            if theme::icon_button(ui, slot(-1.), Icon::Reset, "Đặt lại", accent)
-                .on_hover_text("Đặt lại")
-                .clicked()
-            {
-                engine.stopwatch = Default::default();
-                cx.actions.push(Action::StateChanged);
-            }
-            if pause_button(ui, slot(0.), running, accent) {
-                engine.stopwatch.toggle(now.ms);
-                cx.actions.push(Action::StateChanged);
-            }
-            if theme::icon_button(ui, slot(1.), Icon::Settings, "Cài đặt", accent)
-                .on_hover_text("Cài đặt")
-                .clicked()
-            {
-                cx.actions.push(Action::OpenSettings);
-            }
-        }
+        let area = Rect::from_min_size(full.min, size);
+        let color = v.color("digits").gamma_multiply(1. - 0.95 * t);
+        faces::counter(&p, &text, v.str("font"), 34. * scale, area.shrink(14. * scale), color);
+        self.overlay(ui, cx, area, t, running, now);
         if running {
             let wait = if v.bool("precision") { 33 } else { 1000 - now.ms.rem_euclid(1000) + 5 };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
         size
     }
-}
-
-fn pause_button(ui: &mut Ui, rect: Rect, running: bool, accent: Color32) -> bool {
-    let (icon, name) =
-        if running { (Icon::Pause, "Tạm dừng") } else { (Icon::Play, "Bắt đầu") };
-    theme::icon_button(ui, rect, icon, name, accent).clicked()
 }
 
 /// Hình minh họa tĩnh cho card ở trang Thêm widget.
@@ -372,198 +372,107 @@ fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
         cx.actions.push(Action::OpenSettings);
     }
 }
-fn countdown_view(ui: &mut Ui, cx: &mut Cx<'_>, e: &mut Engine, now: Now) -> Vec2 {
-    use eframe::egui::{Align, Layout, RichText, ScrollArea};
-    let v = cx.values;
-    let scale = v.f32("scale");
-    let full = ui.max_rect();
-    let count = e.countdowns.iter().filter(|c| c.phase != Phase::Ready).count();
-    let rows = if cx.preview { 1 } else { count.clamp(1, 3) };
-    let row = if v.bool("caption") { 78. } else { 58. } * scale;
-    let width = (290. * scale).max(226.);
-    let size = vec2(width, rows as f32 * row + 14. * scale);
-    let area = Rect::from_min_size(
-        full.min + vec2(10., 7. * scale),
-        vec2((full.width() - 20.).max(1.), row * rows as f32),
-    );
-    let mut child = ui.new_child(UiBuilder::new().max_rect(area));
-    let mut remove = None;
-    let mut restart = None;
-    let mut pause = None;
-    let accent = v.color("accent");
-    if !cx.preview {
-        settings_button(ui, cx);
-    }
-    if count == 0
-        && let Some(c) = e.countdowns.first_mut()
-    {
-        let label = format!("Đang chờ · {}", c.name);
-        let title = Rect::from_min_size(area.min, vec2((area.width() - 58.).max(1.), row * 0.36));
-        ui.painter().with_clip_rect(title.intersect(ui.clip_rect())).text(
-            title.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            theme::semibold(12. * scale),
-            accent,
-        );
-        let line = Rect::from_min_max(
-            pos2(area.left(), title.bottom()),
-            area.right_bottom() - vec2(38., 0.),
-        );
-        faces::counter(
-            ui.painter(),
-            &duration_text(c.left(now)),
-            v.str("font"),
-            28. * scale,
-            line,
-            v.color("digits"),
-        );
-        let play = Rect::from_center_size(line.right_center() + vec2(18., 0.), Vec2::splat(25.));
-        if !cx.preview && theme::icon_button(ui, play, Icon::Play, "Bắt đầu", accent).clicked()
-        {
-            c.start_again(now);
-            cx.actions.push(Action::StateChanged);
-        }
-        return size;
-    }
-    if count == 0 {
-        theme::text(
-            ui.painter(),
-            area.center() - vec2(0., 16. * scale),
-            Align2::CENTER_CENTER,
-            "Cài đặt đếm ngược",
-            theme::body(12. * scale),
-            accent,
-        );
-        faces::counter(
-            ui.painter(),
-            "00:00:00",
-            v.str("font"),
-            26. * scale,
-            area.translate(vec2(0., 8. * scale)),
-            v.color("digits"),
-        );
-        return size;
-    }
-    child.spacing_mut().item_spacing.y = 0.;
-    let items = || e.countdowns.iter().enumerate();
-    let done = items().filter(|(_, c)| c.phase == Phase::Done);
-    let running = items().filter(|(_, c)| matches!(c.phase, Phase::Running | Phase::Paused(_)));
-    let finished = done.clone().count();
-    let marker = child.scope_id().with("finished-count");
-    let mut scroll = ScrollArea::vertical().max_height(area.height()).auto_shrink(false);
-    let old = child.data_mut(|data| {
-        let old = data.get_temp::<usize>(marker).unwrap_or(0);
-        data.insert_temp(marker, finished);
-        old
-    });
-    if finished > old {
-        scroll = scroll.vertical_scroll_offset(0.);
-    }
-    scroll.show(&mut child, |ui| {
-        for (i, c) in done.chain(running).take(if cx.preview { 1 } else { usize::MAX }) {
-            let (r, _) = ui
-                .allocate_exact_size(vec2(ui.available_width(), row), eframe::egui::Sense::hover());
-            if !ui.is_rect_visible(r) {
-                continue;
+impl Clock {
+    fn countdown_view(&self, ui: &mut Ui, cx: &mut Cx<'_>, t: f32, now: Now) -> Vec2 {
+        let v = cx.values;
+        let scale = v.f32("scale");
+        let c = self.lock().engine.countdown(now).clone();
+        let done = c.phase == Phase::Done;
+        let running = c.phase == Phase::Running;
+        let caption = v.bool("caption") || done;
+        let text = duration_text(c.left(now));
+        // Từ 100 giờ trở lên cần thêm chỗ.
+        let extra = text.len().saturating_sub(8) as f32 * 19.;
+        let size = vec2(172. + extra, if caption { 86. } else { 66. }) * scale;
+        let full = ui.max_rect();
+        let accent = v.color("accent");
+        let mut area = Rect::from_min_size(full.min, vec2(full.width().max(size.x), size.y));
+        let fade = 1. - 0.95 * t;
+        let p = ui.painter().clone();
+
+        if done && !cx.preview {
+            // Nhịp sáng nhẹ trong lúc đang kêu.
+            let late = c.target.duration_until(now.local).as_secs();
+            if (0..300).contains(&late) {
+                let beat = (now.ms.rem_euclid(1400) as f32 / 1400. * std::f32::consts::TAU).sin();
+                let glow = theme::tint(accent, 0.07 + 0.06 * beat);
+                p.rect_filled(full, v.f32("window.radius"), glow);
+                ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
-            let done = c.phase == Phase::Done;
-            let name = if done {
-                format!("Hết giờ · {}", c.name)
-            } else if v.bool("show_target") {
-                format!(
-                    "{} · {} {:02}:{:02}",
-                    c.name,
-                    faces::date_text("full", c.target),
-                    c.target.hour(),
-                    c.target.minute()
-                )
+        }
+        if caption {
+            let name = Some(v.str("item.name")).filter(|n| !n.trim().is_empty());
+            let name = name.unwrap_or("Đếm ngược");
+            let label = if done {
+                format!("Hết giờ · {name}")
+            } else if v.bool("show_target") && c.fixed {
+                format!("{name} · {}", faces::date_text("full", c.target))
             } else {
-                c.name.clone()
+                name.to_owned()
             };
-            let p = ui.painter();
-            let label = v.bool("caption") || done;
-            if label {
-                let center = pos2(r.left() + 9., r.top() + row * 0.23);
-                theme::draw_icon(p, center, 6. * scale, Icon::Countdown, accent);
-                let text = Rect::from_min_max(
-                    center + vec2(12. * scale, -13. * scale),
-                    pos2(r.right() - 58. * scale, center.y + 13. * scale),
-                );
-                p.with_clip_rect(text.intersect(ui.clip_rect())).text(
-                    text.left_center(),
-                    Align2::LEFT_CENTER,
-                    &name,
-                    theme::semibold(12. * scale),
-                    accent,
-                );
-            }
-            let line = Rect::from_center_size(
-                pos2(r.center().x, r.center().y + if label { row * 0.12 } else { 0. }),
-                vec2(r.width() - 12., row * 0.54),
+            let color = if done { accent } else { MUTED.gamma_multiply(fade) };
+            let font = theme::semibold(12. * scale);
+            let mut job = eframe::egui::text::LayoutJob::simple_singleline(label, font, color);
+            job.wrap =
+                eframe::egui::text::TextWrapping::truncate_at_width(area.width() - 24. * scale);
+            let galley = p.layout_job(job);
+            let at = pos2(area.center().x - galley.size().x / 2., area.top() + 11. * scale);
+            p.galley(at, galley, color);
+            area.min.y += 22. * scale;
+        }
+        if done && !cx.preview {
+            controls::ripple(ui, full);
+            let mut row = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(area.shrink2(vec2(12. * scale, 0.)))
+                    .layout(eframe::egui::Layout::left_to_right(eframe::egui::Align::Center)),
             );
-            if done && !cx.preview {
-                let mut buttons = ui.new_child(
-                    UiBuilder::new()
-                        .id_salt(("done", i))
-                        .max_rect(line)
-                        .layout(Layout::left_to_right(Align::Center)),
-                );
-                if theme::primary(&mut buttons, "Bắt đầu lại", accent).clicked() {
-                    restart = Some(i);
+            row.spacing_mut().item_spacing.x = 6.;
+            let half = (row.available_width() - 6.) / 2.;
+            let button = |label: &str, fill, fg| {
+                let text = eframe::egui::RichText::new(label).font(theme::semibold(12.5)).color(fg);
+                eframe::egui::Button::new(text).fill(fill).min_size(vec2(half, 30.))
+            };
+            let fixed = c.fixed;
+            let restart =
+                !fixed && row.add(button("Chạy lại", accent, theme::contrast(accent))).clicked();
+            let stop = row.add(button("Tắt", theme::white(24), theme::TEXT)).clicked();
+            if restart || stop {
+                let engine = &mut self.lock().engine;
+                if restart {
+                    self.toggle(engine, now)
+                } else {
+                    self.reset(engine, now)
                 }
-                if buttons.button(RichText::new("Tắt").color(theme::TEXT)).clicked() {
-                    remove = Some(i);
-                }
-            } else {
-                faces::counter(
-                    p,
-                    &duration_text(c.left(now)),
-                    v.str("font"),
-                    30. * scale,
-                    line,
-                    v.color("digits"),
-                );
-                if !cx.preview {
-                    let at = pos2(r.right() - 16. * scale, line.center().y);
-                    let button = Rect::from_center_size(at, Vec2::splat(26. * scale));
-                    let running = c.phase == Phase::Running;
-                    if ui.push_id(i, |ui| pause_button(ui, button, running, accent)).inner {
-                        pause = Some(i);
-                    }
-                }
-                if v.bool("progress") {
-                    faces::progress(
-                        ui.painter(),
-                        r.left() + 6.,
-                        r.right() - 6.,
-                        r.bottom() - 3.,
-                        c.fraction(now),
-                        accent,
-                    );
-                }
+                cx.actions.push(Action::StateChanged);
             }
+            return size;
         }
-    });
-    if let Some(i) = pause {
-        e.countdowns[i].toggle_pause(now);
-        cx.actions.push(Action::StateChanged);
-    }
-    if let Some(i) = restart {
-        e.countdowns[i].start_again(now);
-        cx.actions.push(Action::StateChanged);
-    }
-    if let Some(i) = remove {
-        e.countdowns.remove(i);
-        cx.actions.push(Action::StateChanged);
-        if e.countdowns.iter().all(|c| c.phase == Phase::Ready) {
-            cx.actions.push(Action::HideCopy);
+
+        let paused = matches!(c.phase, Phase::Paused(_));
+        let dim = if paused { 0.55 } else { 1. };
+        let color = v.color("digits").gamma_multiply(fade * dim);
+        let line = area.shrink2(vec2(14., if caption { 6. } else { 14. }) * scale);
+        faces::counter(&p, &text, v.str("font"), 34. * scale, line, color);
+        if v.bool("progress") && c.phase != Phase::Ready {
+            let inset = 14. * scale;
+            let y = area.bottom() - 6. * scale;
+            let color = accent.gamma_multiply(dim);
+            faces::progress(
+                &p,
+                full.left() + inset,
+                full.right() - inset,
+                y,
+                c.fraction(now),
+                color,
+            );
         }
+        self.overlay(ui, cx, area, t, running, now);
+        if running || c.fixed {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        size
     }
-    if finished < count {
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
-    }
-    size
 }
 
 #[cfg(test)]
@@ -653,77 +562,83 @@ mod tests {
         }
     }
     #[test]
-    fn stopwatch_controls_appear_on_hover() {
-        let ctx = Context::default();
-        theme::install(&ctx);
-        let clock = Clock::new("timer", "Đếm giờ");
-        let values = Values::resolve(&crate::widget::all_settings(&clock), &Default::default());
-        let mut size = vec2(200., 66.);
-        let mut draw = |events| {
-            let mut cx = Cx { values: &values, editing: false, preview: false, actions: vec![] };
-            let input = RawInput {
-                events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                ..Default::default()
+    fn controls_appear_on_hover_for_both_counters() {
+        for id in ["timer", "countdown"] {
+            let ctx = Context::default();
+            theme::install(&ctx);
+            let clock = Clock::new(id, "");
+            let values = Values::resolve(&crate::widget::all_settings(&clock), &Default::default());
+            let mut size = vec2(200., 66.);
+            let mut draw = |events| {
+                let mut cx =
+                    Cx { values: &values, editing: false, preview: false, actions: vec![] };
+                let input = RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| size = clock.ui(ui, &mut cx));
+                out.textures_delta.clear();
+                (out.shapes.len(), size, cx.actions)
             };
-            let mut out = ctx.run_ui(input, |ui| size = clock.ui(ui, &mut cx));
-            out.textures_delta.clear();
-            (out.shapes.len(), size, cx.actions)
-        };
-        draw(vec![]);
-        let (idle, size, _) = draw(vec![]);
-        let center = (size / 2.).to_pos2();
-        let mut click = |dx: f32| {
-            let pos = center + vec2(dx, 0.);
-            draw(vec![Event::PointerMoved(pos)]);
-            assert!(draw(vec![]).0 > idle, "Chưa hiện nút khi di chuột");
-            let mut actions = vec![];
-            for pressed in [true, false] {
-                let button = PointerButton::Primary;
-                let modifiers = Default::default();
-                actions = draw(vec![Event::PointerButton { pos, button, pressed, modifiers }]).2;
+            draw(vec![]);
+            let (idle, size, _) = draw(vec![]);
+            let center = (size / 2.).to_pos2();
+            let mut click = |dx: f32| {
+                let pos = center + vec2(dx, 0.);
+                draw(vec![Event::PointerMoved(pos)]);
+                assert!(draw(vec![]).0 > idle, "Chưa hiện nút khi di chuột");
+                let mut actions = vec![];
+                for pressed in [true, false] {
+                    let button = PointerButton::Primary;
+                    let modifiers = Default::default();
+                    actions =
+                        draw(vec![Event::PointerButton { pos, button, pressed, modifiers }]).2;
+                }
+                actions
+            };
+            assert!(matches!(click(0.)[..], [Action::StateChanged]), "{id}");
+            assert!(clock.running());
+            assert!(matches!(click(50.)[..], [Action::OpenSettings]), "{id}");
+            assert!(matches!(click(-50.)[..], [Action::StateChanged]), "{id}");
+            assert!(!clock.running());
+            // Rời chuột thì lớp nút mờ dần rồi biến mất.
+            draw(vec![Event::PointerGone]);
+            for _ in 0..60 {
+                draw(vec![]);
             }
-            actions
-        };
-        assert!(matches!(click(0.)[..], [Action::StateChanged]));
-        assert!(clock.lock().engine.stopwatch.started.is_some());
-        assert!(matches!(click(48.)[..], [Action::OpenSettings]));
-        assert!(matches!(click(-48.)[..], [Action::StateChanged]));
-        assert_eq!(clock.lock().engine.stopwatch, Default::default());
+            assert_eq!(draw(vec![]).0, idle, "{id}");
+        }
     }
     #[test]
-    fn completion_buttons_restart_or_hide_only_the_last_item() {
+    fn finished_countdown_can_restart_or_stop() {
         let ctx = Context::default();
         theme::install(&ctx);
         let clock = Clock::new("countdown", "Đếm ngược");
         let values = Values::resolve(&crate::widget::all_settings(&clock), &Default::default());
-        let now = Now::read();
-        let done = Countdown {
-            name: "Pha trà".into(),
-            start: now.local.checked_sub(10.seconds()).unwrap(),
-            target: now.local,
-            phase: Phase::Done,
-        };
-        let mut e = Engine { countdowns: vec![done.clone(), done], ..Default::default() };
-        let draw = |engine: &mut Engine, events| {
-            let mut cx = Cx { values: &values, editing: false, preview: false, actions: vec![] };
-            let mut out = ctx.run_ui(
-                RawInput {
+        for (label, phase) in [("Chạy lại", Phase::Running), ("Tắt", Phase::Ready)] {
+            let now = Now::read();
+            let mut done = Countdown::new(now);
+            done.start = now.local.checked_sub(300.seconds()).unwrap();
+            (done.target, done.phase) = (now.local, Phase::Done);
+            clock.lock().engine.countdowns = vec![done];
+            assert!(clock.tick(&values).sound.is_some());
+            let draw = |events| {
+                let mut cx =
+                    Cx { values: &values, editing: false, preview: false, actions: vec![] };
+                let input = RawInput {
                     events,
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(290., 170.))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(172., 86.))),
                     ..Default::default()
-                },
-                |ui| {
-                    countdown_view(ui, &mut cx, engine, now);
-                },
-            );
-            out.textures_delta.clear();
-            (out.shapes, cx.actions)
-        };
-        for (label, last) in [("Bắt đầu lại", false), ("Tắt", false), ("Tắt", true)] {
-            draw(&mut e, vec![]);
-            let pos = draw(&mut e, vec![])
-                .0
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    clock.ui(ui, &mut cx);
+                });
+                out.textures_delta.clear();
+                out.shapes
+            };
+            draw(vec![]);
+            let pos = draw(vec![])
                 .iter()
                 .find_map(|s| match &s.shape {
                     Shape::Text(t) if t.galley.text() == label => {
@@ -733,32 +648,17 @@ mod tests {
                 })
                 .unwrap();
             for pressed in [true, false] {
-                let (_, actions) = draw(
-                    &mut e,
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::PointerButton {
-                            pos,
-                            button: PointerButton::Primary,
-                            pressed,
-                            modifiers: Default::default(),
-                        },
-                    ],
-                );
-                if !pressed {
-                    assert!(actions.iter().any(|a| matches!(a, Action::StateChanged)));
-                    assert_eq!(actions.iter().any(|a| matches!(a, Action::HideCopy)), last);
-                }
+                let button = PointerButton::Primary;
+                let modifiers = Default::default();
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton { pos, button, pressed, modifiers },
+                ]);
             }
-            if label == "Bắt đầu lại" {
-                assert_eq!(e.countdowns[0].left(now), 10000);
-                assert_eq!(e.countdowns[1].phase, Phase::Done);
-                e.tick(Now {
-                    local: now.local.checked_add(11.seconds()).unwrap(),
-                    ms: now.ms + 11000,
-                });
-            }
+            let c = clock.lock().engine.countdowns[0].clone();
+            assert_eq!(c.phase, phase);
+            assert!((299_000..=300_000).contains(&c.left(Now::read())));
+            assert!(clock.tick(&values).sound.is_none());
         }
-        assert!(e.countdowns.is_empty());
     }
 }

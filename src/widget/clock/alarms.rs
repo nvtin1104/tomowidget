@@ -11,7 +11,7 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
-const WHEEL_ROW: f32 = 40.0;
+pub const WHEEL_ROW: f32 = 40.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum View {
@@ -375,7 +375,7 @@ fn edit(
     removed
 }
 
-fn group() -> egui::Frame {
+pub fn group() -> egui::Frame {
     theme::card().corner_radius(12.).inner_margin(egui::Margin::symmetric(16, 12))
 }
 
@@ -407,7 +407,7 @@ fn day(ui: &mut Ui, on: &mut bool, name: &str) {
 }
 
 /// Bánh xe số: kéo, cuộn chuột, bấm vào số, phím mũi tên hoặc gõ thẳng số.
-fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
+pub fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
     let r = ui.interact(rect, ui.scope_id().with(name), Sense::click_and_drag());
     let current = f64::from(*value);
     r.widget_info(|| egui::WidgetInfo::slider(true, current, name));

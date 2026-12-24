@@ -26,8 +26,8 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 
 Đếm giờ và đếm ngược là hai loại widget riêng, mỗi loại thêm từ trang **Thêm widget**.
 
-- **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt.
-- **Đếm ngược** nhận thời lượng (có sẵn mức 5, 15, 25, 45 phút) hoặc ngày giờ đích, và tạm dừng được. Đặt nhãn và bấm **Bắt đầu** để tự hiện widget, hoặc lưu thời lượng vào hàng chờ. Khi hết giờ, chọn **Bắt đầu lại** hoặc **Tắt**. Thêm mục khác để chạy nhiều đếm ngược độc lập.
+- **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt. Trang tùy chỉnh có cùng các nút trong khung xem trước.
+- **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, chọn **Chạy lại** hoặc **Tắt**; tắt thì bộ đếm trở về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
 ### Mặt đồng hồ
 

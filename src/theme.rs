@@ -314,8 +314,14 @@ pub fn icon_button_inline(ui: &mut Ui, icon: Icon, name: &str) -> Response {
 
 /// Icon nét mảnh, `r` là nửa cạnh.
 pub fn draw_icon(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32) {
+    draw_icon_turned(p, c, r, icon, color, 0.);
+}
+
+/// Như [`draw_icon`], xoay quanh tâm `turn` radian. Chỉ áp dụng cho nét và đa giác.
+pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32, turn: f32) {
+    let (sin, cos) = turn.sin_cos();
     let s = Stroke::new((r * 0.2).max(1.1), color);
-    let at = |x: f32, y: f32| pos2(c.x + x * r, c.y + y * r);
+    let at = |x: f32, y: f32| pos2(c.x + (x * cos - y * sin) * r, c.y + (x * sin + y * cos) * r);
     let line = |pts: &[(f32, f32)]| {
         p.add(Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), s));
     };
