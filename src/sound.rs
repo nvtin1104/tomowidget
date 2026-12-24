@@ -1,5 +1,6 @@
 //! Âm báo: âm có sẵn được tổng hợp tại chỗ, âm tải lên nằm trong thư mục `sounds` cạnh cấu hình.
 
+use crate::i18n::{t, tf};
 use crate::widget::Sound;
 use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -296,11 +297,11 @@ fn stem(name: &str) -> String {
 
 pub fn label(tone: &str) -> String {
     if let Some((_, label)) = TONES.iter().find(|(value, _)| *value == tone) {
-        return (*label).to_owned();
+        return t(label).to_owned();
     }
     match tone.strip_prefix(FILE) {
         Some(name) if library().files.iter().any(|f| f == name) => stem(name),
-        _ => "Chuông (thiếu tệp)".to_owned(),
+        _ => t("Chuông (thiếu tệp)").to_owned(),
     }
 }
 
@@ -330,8 +331,8 @@ pub fn upload(ctx: &eframe::egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let picked = rfd::FileDialog::new()
-            .set_title("Chọn âm báo")
-            .add_filter("Âm thanh", &EXTENSIONS)
+            .set_title(t("Chọn âm báo"))
+            .add_filter(t("Âm thanh"), &EXTENSIONS)
             .pick_files()
             .unwrap_or_default();
         let folder = folder();
@@ -356,22 +357,22 @@ pub fn upload(ctx: &eframe::egui::Context) {
 fn import(folder: &Path, path: &Path) -> Result<String, String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("tệp").to_owned();
     let fail = |why: &str| format!("{name}: {why}");
-    let file = File::open(path).map_err(|_| fail("không mở được tệp"))?;
+    let file = File::open(path).map_err(|_| fail(t("không mở được tệp")))?;
     if file.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
-        return Err(fail("tệp lớn hơn 50 MB"));
+        return Err(fail(t("tệp lớn hơn 50 MB")));
     }
     // Đọc thử mẫu đầu tiên: tệp rỗng sẽ lặp mãi mà không có tiếng.
     let playable = supported(path) && Decoder::try_from(file).is_ok_and(|mut d| d.next().is_some());
     if !playable {
-        return Err(fail("không đọc được âm thanh"));
+        return Err(fail(t("không đọc được âm thanh")));
     }
-    std::fs::create_dir_all(folder).map_err(|_| fail("không tạo được thư mục lưu"))?;
+    std::fs::create_dir_all(folder).map_err(|_| fail(t("không tạo được thư mục lưu")))?;
     let extension = path.extension().unwrap_or_default().to_string_lossy();
     let free = (1..)
         .map(|n| if n == 1 { name.clone() } else { format!("{} ({n}).{extension}", stem(&name)) })
         .find(|candidate| !folder.join(candidate).exists())
         .unwrap_or_else(|| name.clone());
-    std::fs::copy(path, folder.join(&free)).map_err(|_| fail("không chép được tệp"))?;
+    std::fs::copy(path, folder.join(&free)).map_err(|_| fail(t("không chép được tệp")))?;
     Ok(free)
 }
 
@@ -384,7 +385,7 @@ pub fn remove(tone: &str) {
     let result = std::fs::remove_file(&path);
     let mut library = library();
     library.files = scan(&folder());
-    library.error = result.err().map(|e| format!("Không xóa được tệp: {e}"));
+    library.error = result.err().map(|e| tf("Không xóa được tệp: {}", e));
 }
 
 #[cfg(test)]

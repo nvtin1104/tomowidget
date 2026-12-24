@@ -2,6 +2,7 @@
 //! và một luồng nền lo báo giờ, âm thanh, màn hình, lưu cấu hình.
 
 use crate::config::{self, Config, WidgetConfig};
+use crate::i18n::{self, Lang};
 use crate::platform::windows::{self as win, Instance, Monitor, PxRect, Window};
 use crate::sound::Speaker;
 use crate::tray::{self, Command};
@@ -110,6 +111,14 @@ impl Shared {
         self.repaint(ctx);
     }
 
+    pub fn set_language(&self, ctx: &Context, lang: Lang) {
+        i18n::set_lang(lang);
+        lock(&self.config).language = lang.code().to_owned();
+        self.dirty.store(true, Relaxed);
+        self.relayout.store(true, Relaxed);
+        self.repaint(ctx);
+    }
+
     pub fn set_shared(&self, ctx: &Context, id: &str, key: &str, value: serde_json::Value) {
         self.edit(ctx, id, |c| {
             c.shared.values.insert(key.to_owned(), value);
@@ -196,7 +205,9 @@ pub struct App {
     windows: HashMap<ViewportId, Arc<Mutex<Placement>>>,
     styled: bool,
     start_hidden: bool,
-    _tray: Option<tray_icon::TrayIcon>,
+    tray: Option<tray_icon::TrayIcon>,
+    /// Ngôn ngữ mà font và menu khay đang dùng.
+    lang: Lang,
 }
 
 impl App {
@@ -205,7 +216,6 @@ impl App {
         instance: Instance,
         start_hidden: bool,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        crate::theme::install(&cc.egui_ctx);
         let path = config::path();
         let config = config::load(&path).inspect_err(|e| {
             win::report_config_error(&format!(
@@ -213,6 +223,8 @@ impl App {
                 path.display()
             ))
         })?;
+        i18n::set_lang(Lang::from_code(&config.language));
+        crate::theme::install(&cc.egui_ctx);
         let shared = Arc::new(Shared::new(config, path, win::monitors()));
         let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
         instance.on_second_launch(move || {
@@ -242,7 +254,8 @@ impl App {
             windows: HashMap::new(),
             styled: false,
             start_hidden,
-            _tray: tray,
+            tray,
+            lang: i18n::lang(),
         })
     }
 
@@ -323,6 +336,13 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if self.lang != i18n::lang() {
+            self.lang = i18n::lang();
+            crate::theme::install_fonts(ui.ctx());
+            if let (Some(tray), Ok(menu)) = (&self.tray, tray::menu()) {
+                tray.set_menu(Some(Box::new(menu)));
+            }
+        }
         if std::mem::take(&mut self.start_hidden) {
             // eframe luôn hiện cửa sổ gốc sau khung hình đầu tiên, kể cả khi yêu cầu ẩn.
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
@@ -710,6 +730,47 @@ mod tests {
     }
 
     #[test]
+    fn language_switches_everything_and_is_saved() {
+        let ctx = Context::default();
+        let mut config = Config::default();
+        config.widgets.entry("clock".into()).or_default().add(Default::default(), "Đồng hồ");
+        let mut app = App {
+            shared: Arc::new(Shared::new(config, PathBuf::new(), vec![monitor("A", true)])),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            tray: None,
+            lang: Lang::Vi,
+        };
+        for lang in Lang::ALL {
+            app.shared.set_language(&ctx, lang);
+            crate::theme::install(&ctx);
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut frame =
+                    ctx.run_ui(Default::default(), |ui| crate::manager::show(&mut app, ui));
+                frame.textures_delta.clear();
+                texts = frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        eframe::egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            for expected in [i18n::t("Cài đặt").to_owned(), i18n::name("Đồng hồ 1")] {
+                assert!(texts.contains(&expected), "{lang:?}: {expected} {texts:?}");
+            }
+            assert_eq!(lock(&app.shared.config).language, lang.code());
+            // Không có font thì chữ thành ô vuông.
+            let font = eframe::egui::FontId::proportional(13.);
+            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, lang.native_name())), "{lang:?}");
+        }
+    }
+
+    #[test]
     fn sidebar_adds_groups_and_removes_items() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
@@ -724,7 +785,8 @@ mod tests {
             windows: Default::default(),
             styled: false,
             start_hidden: false,
-            _tray: None,
+            tray: None,
+            lang: Lang::Vi,
         };
         let mut draw = |events| {
             let mut frame = ctx.run_ui(
@@ -833,7 +895,8 @@ mod tests {
             windows: Default::default(),
             styled: false,
             start_hidden: false,
-            _tray: None,
+            tray: None,
+            lang: Lang::Vi,
         };
         let mut key = String::new();
         app.shared.edit(&ctx, "clock", |c| {
@@ -870,7 +933,8 @@ mod tests {
             windows: Default::default(),
             styled: false,
             start_hidden: false,
-            _tray: None,
+            tray: None,
+            lang: Lang::Vi,
         };
         app.shared.edit(&ctx, "countdown", |c| {
             c.copies.entry("A".into()).or_default();
@@ -933,7 +997,8 @@ mod tests {
             windows: Default::default(),
             styled: false,
             start_hidden: false,
-            _tray: None,
+            tray: None,
+            lang: Lang::Vi,
         };
         for (id, expected) in [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại")] {
             let mut key = String::new();

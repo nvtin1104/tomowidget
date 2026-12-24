@@ -4,6 +4,7 @@
 //! Bấm giờ và báo lại dùng mốc tuyệt đối (ms Unix). Báo thức và đếm ngược dùng giờ địa phương,
 //! nên "7:00" vẫn là 7:00 khi đổi múi giờ.
 
+use crate::i18n::{t, tf};
 use jiff::civil::DateTime;
 use jiff::{SignedDuration, ToSpan, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -371,14 +372,14 @@ fn millis_between(from: DateTime, to: DateTime) -> i64 {
 /// "Reo sau 1 ngày 2 giờ 5 phút", làm tròn lên phút.
 pub fn until_text(now: DateTime, at: DateTime) -> String {
     let minutes = (millis_between(now, at).max(0) + MINUTE - 1) / MINUTE;
-    let mut out = "Reo sau".to_owned();
-    for (n, unit) in [(minutes / 1440, "ngày"), (minutes / 60 % 24, "giờ"), (minutes % 60, "phút")]
-    {
-        if n > 0 || (minutes == 0 && unit == "phút") {
-            out.push_str(&format!(" {n} {unit}"));
-        }
+    let units =
+        [(minutes / 1440, t("ngày")), (minutes / 60 % 24, t("giờ")), (minutes % 60, t("phút"))];
+    let mut parts: Vec<_> =
+        units.iter().filter(|(n, _)| *n > 0).map(|(n, unit)| format!("{n} {unit}")).collect();
+    if parts.is_empty() {
+        parts.push(format!("0 {}", t("phút")));
     }
-    out
+    tf("Reo sau {}", parts.join(" "))
 }
 
 pub fn duration_text(ms: i64) -> String {

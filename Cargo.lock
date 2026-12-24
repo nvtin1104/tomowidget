@@ -3679,6 +3679,7 @@ dependencies = [
  "directories",
  "eframe",
  "jiff",
+ "memmap2",
  "rfd",
  "rodio",
  "serde",

@@ -3,6 +3,7 @@
 
 use super::DAYS;
 use super::engine::{Alarm, AlarmSound, Engine, Now, until_text};
+use crate::i18n::{self, t, tf};
 use crate::sound;
 use crate::theme::{self, ACCENT, CARD, Icon, MUTED, SELECTED, TEXT};
 use crate::widget::{Action, Cx, Values};
@@ -66,14 +67,16 @@ impl Draft {
             self.editing = Some(i);
             self.time = (a.hour, a.minute);
             self.days = a.days;
-            self.label.clone_from(&a.label);
+            self.label = i18n::name(&a.label);
             self.sound.clone_from(&a.sound);
         }
         self.go(View::Edit);
     }
 
     fn alarm(&self, now: Now) -> Alarm {
-        let alarm = Alarm::new(self.time.0, self.time.1, self.days, &self.label, now);
+        // Tên mặc định để trống, nhờ vậy vẫn đổi theo ngôn ngữ.
+        let label = if self.label.trim() == t("Báo thức") { "" } else { &self.label };
+        let alarm = Alarm::new(self.time.0, self.time.1, self.days, label, now);
         Alarm { sound: self.sound.clone(), ..alarm }
     }
 
@@ -118,16 +121,20 @@ pub fn show(
 fn day_summary(a: &Alarm, now: Now) -> String {
     match a.days {
         d if d == [false; 7] => match a.next {
-            Some(at) if at.date() == now.local.date() => "Hôm nay".into(),
-            Some(_) => "Ngày mai".into(),
-            None => "Một lần".into(),
+            Some(at) if at.date() == now.local.date() => t("Hôm nay").into(),
+            Some(_) => t("Ngày mai").into(),
+            None => t("Một lần").into(),
         },
-        d if d == [true; 7] => "Hằng ngày".into(),
-        [true, true, true, true, true, false, false] => "T2 đến T6".into(),
-        [false, false, false, false, false, true, true] => "Cuối tuần".into(),
-        d => {
-            DAYS.iter().zip(d).filter(|(_, on)| *on).map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
-        }
+        d if d == [true; 7] => t("Hằng ngày").into(),
+        [true, true, true, true, true, false, false] => t("T2 đến T6").into(),
+        [false, false, false, false, false, true, true] => t("Cuối tuần").into(),
+        d => DAYS
+            .iter()
+            .zip(d)
+            .filter(|(_, on)| *on)
+            .map(|(n, _)| t(n))
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -147,16 +154,16 @@ fn list(
     let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::hover());
     let p = ui.painter();
     let at = pos2(top.left(), top.top() + 14.);
-    theme::text(p, at, Align2::LEFT_CENTER, "Báo thức", theme::semibold(20.), TEXT);
+    theme::text(p, at, Align2::LEFT_CENTER, t("Báo thức"), theme::semibold(20.), TEXT);
     let hint = match next {
         Some(at) => until_text(now.local, at),
-        None if e.alarms.is_empty() => "Vẫn reo khi đồng hồ bị ẩn".to_owned(),
-        None => "Tất cả đang tắt".to_owned(),
+        None if e.alarms.is_empty() => t("Vẫn reo khi đồng hồ bị ẩn").to_owned(),
+        None => t("Tất cả đang tắt").to_owned(),
     };
     let at = pos2(top.left(), top.top() + 37.);
     theme::text(p, at, Align2::LEFT_CENTER, &hint, theme::body(12.5), MUTED);
     let add = Rect::from_center_size(pos2(top.right() - 20., top.center().y), Vec2::splat(38.));
-    if round_button(ui, add, Icon::Plus, "Tạo báo thức") {
+    if round_button(ui, add, Icon::Plus, t("Tạo báo thức")) {
         d.open(None);
         return false;
     }
@@ -164,8 +171,8 @@ fn list(
     let mut changed = false;
     if e.alarms.is_empty() {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.), Sense::hover());
-        let hint = "Bấm nút + để đặt giờ, ngày lặp và âm báo.";
-        theme::empty(ui, rect, Icon::Alarm, "Chưa có báo thức", hint);
+        let hint = t("Bấm nút + để đặt giờ, ngày lặp và âm báo.");
+        theme::empty(ui, rect, Icon::Alarm, t("Chưa có báo thức"), hint);
     }
     let mut open = None;
     let height = if compact { 268. } else { f32::INFINITY };
@@ -173,14 +180,14 @@ fn list(
         for (i, a) in e.alarms.iter_mut().enumerate() {
             ui.push_id(i, |ui| {
                 let tone = &a.sound.as_ref().unwrap_or(&fallback).tone;
-                let mut about = format!("{} · {}", a.label, day_summary(a, now));
+                let mut about = format!("{} · {}", i18n::name(&a.label), day_summary(a, now));
                 about.push_str(&format!(" · {}", sound::label(tone)));
                 let mut on = a.next.is_some();
                 let time = format!("{:02}:{:02}", a.hour, a.minute);
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 78.), Sense::click());
                 r.widget_info(|| {
-                    let name = format!("Sửa báo thức {time}");
+                    let name = tf("Sửa báo thức {}", &time);
                     egui::WidgetInfo::labeled(egui::Role::Button, true, name)
                 });
                 surface(ui, rect, &r);
@@ -214,7 +221,7 @@ fn list(
         d.open(Some((i, a)));
         return changed;
     }
-    if link_row(ui, "Âm mặc định", &sound::label(&fallback.tone)) {
+    if link_row(ui, t("Âm mặc định"), &sound::label(&fallback.tone)) {
         d.go(View::DefaultSound);
     }
     changed
@@ -286,13 +293,13 @@ fn edit(
     compact: bool,
 ) -> bool {
     let (mut cancel, mut save) = (false, false);
-    let title = if d.editing.is_some() { "Sửa báo thức" } else { "Báo thức mới" };
+    let title = if d.editing.is_some() { t("Sửa báo thức") } else { t("Báo thức mới") };
     header(
         ui,
         title,
-        |ui| cancel = ui.button("Hủy").clicked(),
+        |ui| cancel = ui.button(t("Hủy")).clicked(),
         |ui| {
-            save = theme::primary(ui, "Lưu", ACCENT).clicked();
+            save = theme::primary(ui, t("Lưu"), ACCENT).clicked();
         },
     );
     if save {
@@ -313,7 +320,7 @@ fn edit(
     let colon = area.center() - vec2(0., 2.);
     theme::text(ui.painter(), colon, Align2::CENTER_CENTER, ":", font, TEXT);
     for (x, value, count, name) in
-        [(-59., &mut d.time.0, 24, "Giờ"), (59., &mut d.time.1, 60, "Phút")]
+        [(-59., &mut d.time.0, 24, t("Giờ")), (59., &mut d.time.1, 60, t("Phút"))]
     {
         let rect = Rect::from_center_size(area.center() + vec2(x, 0.), vec2(100., area.height()));
         wheel(ui, rect, value, count, name);
@@ -327,7 +334,7 @@ fn edit(
     group().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Lặp lại").color(TEXT));
+            ui.label(RichText::new(t("Lặp lại")).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(day_summary(&alarm, now)).size(12.5).color(MUTED));
             });
@@ -336,16 +343,16 @@ fn edit(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (on, name) in d.days.iter_mut().zip(DAYS) {
-                day(ui, on, name);
+                day(ui, on, t(name));
             }
         });
     });
     group().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tên").color(TEXT));
+            ui.label(RichText::new(t("Tên")).color(TEXT));
             ui.add(
                 TextEdit::singleline(&mut d.label)
-                    .hint_text("Báo thức")
+                    .hint_text(t("Báo thức"))
                     .frame(egui::Frame::NONE)
                     .align(egui::Align2::RIGHT_CENTER)
                     .char_limit(48)
@@ -355,15 +362,16 @@ fn edit(
     });
     let tone = match &d.sound {
         Some(s) => sound::label(&s.tone),
-        None => format!("Mặc định · {}", sound::label(&default_sound(cx.values).tone)),
+        None => tf("Mặc định · {}", sound::label(&default_sound(cx.values).tone)),
     };
-    if link_row(ui, "Âm báo", &tone) {
+    if link_row(ui, t("Âm báo"), &tone) {
         d.go(View::Sound);
     }
     let mut removed = false;
     if let Some(i) = d.editing {
         ui.vertical_centered_justified(|ui| {
-            if ui.add(theme::solid_button("Xóa báo thức").min_size(vec2(0., 38.))).clicked() {
+            if ui.add(theme::solid_button(t("Xóa báo thức")).min_size(vec2(0., 38.))).clicked()
+            {
                 if i < e.alarms.len() {
                     e.alarms.remove(i);
                 }
@@ -501,16 +509,16 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
     let before = if shared { Some(fallback.clone()) } else { d.sound.clone() };
     let mut chosen = before.clone();
     let mut back = false;
-    let title = if shared { "Âm mặc định" } else { "Âm báo" };
+    let title = if shared { t("Âm mặc định") } else { t("Âm báo") };
     header(
         ui,
         title,
-        |ui| back = theme::icon_button_inline(ui, Icon::Back, "Quay lại").clicked(),
+        |ui| back = theme::icon_button_inline(ui, Icon::Back, t("Quay lại")).clicked(),
         |_| {},
     );
     group().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Âm lượng").color(TEXT));
+            ui.label(RichText::new(t("Âm lượng")).color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let now = chosen.as_ref().unwrap_or(&fallback);
                 let mut volume = f64::from(now.volume) / 100.;
@@ -528,10 +536,10 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
         let current = before.as_ref().map(|s| s.tone.as_str());
         let mut follow = false;
         ui.horizontal(|ui| {
-            caption(ui, "Âm thanh của bạn");
+            caption(ui, t("Âm thanh của bạn"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let busy = sound::busy();
-                let label = if busy { "Đang tải…" } else { "Tải lên" };
+                let label = if busy { t("Đang tải…") } else { t("Tải lên") };
                 if ui.add_enabled(!busy, theme::solid_button(label)).clicked() {
                     sound::upload(ui.ctx());
                 }
@@ -545,8 +553,9 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.;
             if files.is_empty() {
-                let hint = "Chưa có âm nào. Chọn tệp MP3, WAV, OGG, FLAC hoặc M4A; app giữ một \
-                            bản sao để dùng lại cho mọi báo thức.";
+                let hint = t(
+                    t("Chưa có âm nào. Chọn tệp MP3, WAV, OGG, FLAC hoặc M4A; app giữ một bản sao để dùng lại cho mọi báo thức."),
+                );
                 egui::Frame::NONE.inner_margin(12.).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).wrap());
                 });
@@ -568,11 +577,11 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
             }
         });
         ui.add_space(4.);
-        caption(ui, "Có sẵn");
+        caption(ui, t("Có sẵn"));
         group().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             if !shared {
-                let label = format!("Mặc định · {}", sound::label(&fallback.tone));
+                let label = tf("Mặc định · {}", sound::label(&fallback.tone));
                 let row = tone_row(ui, "", &label, before.is_none(), false, &mut None);
                 if row == Some(Row::Pick) {
                     sound::play(&fallback.tone, f32::from(fallback.volume) / 100.);
@@ -580,7 +589,7 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
                 }
             }
             for (tone, label) in sound::TONES {
-                let row = tone_row(ui, tone, label, current == Some(tone), false, &mut None);
+                let row = tone_row(ui, tone, t(label), current == Some(tone), false, &mut None);
                 handle(row, tone, volume, &mut pick);
             }
         });
@@ -671,11 +680,11 @@ fn tone_row(
             let layout = Layout::right_to_left(Align::Center);
             let place = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));
             let mut side = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-            if theme::primary(&mut side, "Xóa", ACCENT).clicked() {
+            if theme::primary(&mut side, t("Xóa"), ACCENT).clicked() {
                 *deleting = None;
                 out = Some(Row::Remove);
             }
-            if side.button("Hủy").clicked() {
+            if side.button(t("Hủy")).clicked() {
                 *deleting = None;
                 out = None;
             }
@@ -687,7 +696,7 @@ fn tone_row(
             };
             if removable {
                 let place = slot();
-                if theme::icon_button(ui, place, Icon::Trash, "Xóa âm", MUTED).clicked() {
+                if theme::icon_button(ui, place, Icon::Trash, t("Xóa âm"), MUTED).clicked() {
                     *deleting = Some(tone.to_owned());
                     out = None;
                 }
@@ -695,9 +704,9 @@ fn tone_row(
             if !tone.is_empty() && tone != sound::OFF {
                 let on = sound::playing().as_deref() == Some(tone);
                 let (icon, name, action) = if on {
-                    (Icon::Stop, "Dừng", Row::Stop)
+                    (Icon::Stop, t("Dừng"), Row::Stop)
                 } else {
-                    (Icon::Play, "Nghe thử", Row::Play)
+                    (Icon::Play, t("Nghe thử"), Row::Play)
                 };
                 let color = if on { TEXT } else { MUTED };
                 if theme::icon_button(ui, slot(), icon, name, color).clicked() {

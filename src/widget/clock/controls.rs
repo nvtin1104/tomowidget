@@ -1,5 +1,6 @@
 //! Lớp nút phủ lên chữ số khi di chuột, và các hiệu ứng dùng chung cho đếm giờ và đếm ngược.
 
+use crate::i18n::t as tr;
 use crate::theme::{self, Icon};
 use eframe::egui::{Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
 use std::f32::consts::TAU;
@@ -80,7 +81,7 @@ pub fn overlay(
 
     let small = 16. * scale;
     let id = key(ui, "reset");
-    let r = button(ui, id, slot(-1.), small, t, None, "Đặt lại");
+    let r = button(ui, id, slot(-1.), small, t, None, tr("Đặt lại"));
     if r.clicked() {
         out = Some(Press::Reset);
     }
@@ -91,7 +92,7 @@ pub fn overlay(
 
     let id = key(ui, "toggle");
     let big = 21. * scale;
-    let name = if running { "Tạm dừng" } else { "Bắt đầu" };
+    let name = if running { tr("Tạm dừng") } else { tr("Bắt đầu") };
     let r = button(ui, id, slot(0.), big, t, Some(accent), name);
     if r.clicked() {
         out = Some(Press::Toggle);
@@ -110,7 +111,7 @@ pub fn overlay(
     });
 
     let id = key(ui, "settings");
-    let r = button(ui, id, slot(1.), small, t, None, "Cài đặt");
+    let r = button(ui, id, slot(1.), small, t, None, tr("Cài đặt"));
     if r.clicked() {
         out = Some(Press::Settings);
     }

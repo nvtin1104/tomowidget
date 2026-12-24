@@ -12,7 +12,7 @@ File chạy nằm ở `target/release/tomowidget.exe`. Đóng cửa sổ quản 
 
 ## Quản lý widget
 
-Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược hoặc đếm giờ. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
+Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược hoặc đếm giờ. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
 
 ### Báo thức chung
 
@@ -38,6 +38,12 @@ Bấm vào một đồng hồ trong thanh bên để chọn mặt cho nó.
 - **Đồng hồ kim** có ba kiểu mặt, màu từng kim, vạch chia, số La Mã và kim giây chạy mượt hoặc từng nhịp.
 
 Các nhóm Hiển thị, Giao diện, Định dạng và Âm báo thay đổi theo loại đồng hồ. Bản xem trước tự thu nhỏ nếu đồng hồ lớn hơn khung.
+
+## Ngôn ngữ
+
+Mặc định là tiếng Việt. Vào **Cài đặt** > **Ngôn ngữ** để chuyển sang English, Español, 简体中文, 한국어 hoặc 日本語; toàn bộ giao diện, ngày tháng, widget và menu khay đổi ngay. Tên bạn tự đặt được giữ nguyên, chỉ tên có sẵn như "Đồng hồ 1" đổi theo ngôn ngữ. Chữ Trung, Hàn và Nhật dùng font có sẵn của Windows (Microsoft YaHei, Malgun Gothic, Yu Gothic).
+
+Bản dịch nằm trong `src/i18n/table.rs`, mỗi dòng một chuỗi, tiếng Việt là khóa. Trong mã, bọc chuỗi mới bằng `t("…")` hoặc `tf("… {}", giá_trị)`; test báo lỗi nếu bảng thiếu chuỗi đó.
 
 ## Dùng nhiều màn hình
 

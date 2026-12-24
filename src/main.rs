@@ -5,6 +5,7 @@ compile_error!("TomoWidget hiện chỉ hỗ trợ Windows.");
 
 mod app;
 mod config;
+mod i18n;
 mod logo;
 mod manager;
 mod platform;

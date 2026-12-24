@@ -1,6 +1,7 @@
 //! Danh sách widget và cài đặt cho từng mục.
 
 use crate::app::{self, App, Shared, TITLE};
+use crate::i18n::{self, Lang, t, tf};
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
 use crate::widget::{Action, Cx, FieldKind, SettingField, Values, Widget, window_settings};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
@@ -59,11 +60,12 @@ fn entries(shared: &Shared) -> Vec<Entry> {
         let id = w.manifest().id;
         for (key, item) in shared.widget_config(&id).copies {
             let (kind, icon) = match id.as_str() {
-                "clock" => ("Đồng hồ", Icon::Clock),
-                "countdown" => ("Đếm ngược", Icon::Countdown),
-                _ => ("Đếm giờ", Icon::Timer),
+                "clock" => (t("Đồng hồ"), Icon::Clock),
+                "countdown" => (t("Đếm ngược"), Icon::Countdown),
+                _ => (t("Đếm giờ"), Icon::Timer),
             };
-            let name = if item.name.trim().is_empty() { kind.to_owned() } else { item.name };
+            let name =
+                if item.name.trim().is_empty() { kind.to_owned() } else { i18n::name(&item.name) };
             out.push(Entry { id: (id.clone(), key), name, kind, icon, visible: item.visible });
         }
     }
@@ -151,8 +153,8 @@ fn title_bar(ui: &mut Ui) {
     drag_window(ui, rect, "title-drag");
     let close =
         Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), vec2(30.0, 30.0));
-    let r = theme::icon_button(ui, close, Icon::Close, "Thu về khay", MUTED);
-    if r.on_hover_text("Thu về khay, widget vẫn chạy").clicked() {
+    let r = theme::icon_button(ui, close, Icon::Close, t("Thu về khay"), MUTED);
+    if r.on_hover_text(t("Thu về khay, widget vẫn chạy")).clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
     }
 }
@@ -167,10 +169,10 @@ fn sidebar(shared: &Shared, state: &mut State, ui: &mut Ui) {
     let font = theme::semibold(13.5);
     theme::text(ui.painter(), c + vec2(19., 0.), Align2::LEFT_CENTER, TITLE, font, TEXT);
 
-    if nav(ui, Icon::Plus, "Thêm widget", page == Page::Add, true) {
+    if nav(ui, Icon::Plus, t("Thêm widget"), page == Page::Add, true) {
         state.page = Some(Page::Add);
     }
-    if alarms_on(shared) && nav(ui, Icon::Alarm, "Báo thức", page == Page::Alarms, false) {
+    if alarms_on(shared) && nav(ui, Icon::Alarm, t("Báo thức"), page == Page::Alarms, false) {
         state.page = Some(Page::Alarms);
     }
     let all = entries(shared);
@@ -179,10 +181,10 @@ fn sidebar(shared: &Shared, state: &mut State, ui: &mut Ui) {
         if all.is_empty() {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-            let hint = "Bấm Thêm widget để đặt đồng hồ hoặc bộ đếm lên desktop.";
-            theme::empty(ui, rect, Icon::Clock, "Chưa có widget", hint);
+            let hint = t("Bấm Thêm widget để đặt đồng hồ hoặc bộ đếm lên desktop.");
+            theme::empty(ui, rect, Icon::Clock, t("Chưa có widget"), hint);
         }
-        for (title, visible) in [("Đang hoạt động", true), ("Đã ẩn", false)] {
+        for (title, visible) in [(t("Đang hoạt động"), true), (t("Đã ẩn"), false)] {
             let mut group = all.iter().filter(|e| e.visible == visible).peekable();
             if group.peek().is_none() {
                 continue;
@@ -198,7 +200,7 @@ fn sidebar(shared: &Shared, state: &mut State, ui: &mut Ui) {
     let y = ui.cursor().top() + 4.;
     ui.painter().hline(ui.max_rect().x_range(), y, theme::hairline());
     ui.add_space(10.);
-    if nav(ui, Icon::Settings, "Cài đặt", page == Page::Settings, false) {
+    if nav(ui, Icon::Settings, t("Cài đặt"), page == Page::Settings, false) {
         state.page = Some(Page::Settings);
     }
 }
@@ -247,7 +249,7 @@ fn entry_row(shared: &Shared, state: &mut State, ui: &mut Ui, e: &Entry, selecte
     let place = Rect::from_center_size(rect.right_center() - vec2(26., 0.), vec2(36., 20.));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let mut on = e.visible;
-    let hint = if on { "Ẩn khỏi desktop" } else { "Hiện trên desktop" };
+    let hint = if on { t("Ẩn khỏi desktop") } else { t("Hiện trên desktop") };
     if theme::toggle(&mut child, &mut on, &e.name, ACCENT).on_hover_text(hint).changed() {
         shared.set_copy(ui.ctx(), &e.id.0, &e.id.1, on);
     }
@@ -257,19 +259,19 @@ fn entry_row(shared: &Shared, state: &mut State, ui: &mut Ui, e: &Entry, selecte
 }
 
 fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
-    heading(ui, "Thêm widget");
-    ui.label(RichText::new("Chọn loại bạn muốn đặt lên desktop.").size(12.5).color(MUTED));
+    heading(ui, t("Thêm widget"));
+    ui.label(RichText::new(t("Chọn loại bạn muốn đặt lên desktop.")).size(12.5).color(MUTED));
     ui.add_space(8.);
     ui.horizontal(|ui| {
         const GAP: f32 = 12.;
         ui.spacing_mut().item_spacing.x = GAP;
         let width = ((ui.available_width() - 2. * GAP) / 3.).floor();
         for (id, label, about) in [
-            ("clock", "Đồng hồ", "Xem giờ, ngày và đặt báo thức."),
-            ("countdown", "Đếm ngược", "Đếm tới một thời lượng hoặc ngày giờ."),
-            ("timer", "Đếm giờ", "Bấm giờ để đo thời gian trôi qua."),
+            ("clock", "Đồng hồ", t("Xem giờ, ngày và đặt báo thức.")),
+            ("countdown", "Đếm ngược", t("Đếm tới một thời lượng hoặc ngày giờ.")),
+            ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
         ] {
-            if add_card(ui, width, id, label, about) {
+            if add_card(ui, width, id, t(label), about) {
                 add(shared, ui, state, id, label);
             }
         }
@@ -307,12 +309,14 @@ fn alarms_page(shared: &Shared, ui: &mut Ui) {
 fn settings_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.set_width((ui.available_width() - 8.).max(300.));
-        heading(ui, "Cài đặt");
+        heading(ui, t("Cài đặt"));
         theme::card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            language(shared, ui);
+            ui.separator();
             let mut on = alarms_on(shared);
-            let hint = "Hiện tab Báo thức và nút chuông trên đồng hồ. Khi tắt, lịch được giữ nhưng không reo.";
-            if switch_row(ui, "Bật báo thức", hint, &mut on) {
+            let hint = t("Hiện tab Báo thức và nút chuông trên đồng hồ. Khi tắt, lịch được giữ nhưng không reo.");
+            if switch_row(ui, t("Bật báo thức"), hint, &mut on) {
                 shared.edit(ui.ctx(), "clock", |c| {
                     c.shared.values.insert("alarms".into(), on.into());
                 });
@@ -321,6 +325,33 @@ fn settings_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
             startup(ui, state);
         });
         ui.add_space(18.);
+    });
+}
+
+fn language(shared: &Shared, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.label(RichText::new(t("Ngôn ngữ")).color(TEXT));
+            // Luôn bằng tiếng Anh, để tìm lại được khi lỡ chọn ngôn ngữ không đọc được.
+            if i18n::lang() != Lang::En {
+                ui.label(RichText::new("Language").size(12.).color(MUTED));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let current = i18n::lang();
+            egui::ComboBox::from_id_salt("language")
+                .selected_text(current.native_name())
+                .width(170.)
+                .show_ui(ui, |ui| {
+                    for lang in Lang::ALL {
+                        let chosen = lang == current;
+                        if ui.selectable_label(chosen, lang.native_name()).clicked() && !chosen {
+                            shared.set_language(ui.ctx(), lang);
+                        }
+                    }
+                });
+        });
     });
 }
 
@@ -366,10 +397,10 @@ fn alarms(shared: &Shared, ui: &mut Ui, w: &dyn Widget, values: &Values) {
 fn startup(ui: &mut Ui, s: &mut State) {
     if let Some(auto) = &s.autostart {
         let mut on = s.autostart_on;
-        let hint = "Mở TomoWidget ở khay hệ thống khi bật máy.";
-        if switch_row(ui, "Khởi động cùng Windows", hint, &mut on) {
+        let hint = t("Mở TomoWidget ở khay hệ thống khi bật máy.");
+        if switch_row(ui, t("Khởi động cùng Windows"), hint, &mut on) {
             let done = if on { auto.enable() } else { auto.disable() };
-            s.autostart_error = done.err().map(|e| format!("Không đổi được: {e}"));
+            s.autostart_error = done.err().map(|e| tf("Không đổi được: {}", e));
             s.autostart_on = auto.is_enabled().unwrap_or(false);
         }
     }
@@ -382,14 +413,14 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     let m = w.manifest();
     let cfg = shared.widget_config(&m.id);
     let Some(item) = cfg.copies.get(source) else { return };
-    let mut name = item.name.clone();
+    let mut name = i18n::name(&item.name);
     let on = item.visible;
     let title = TextEdit::singleline(&mut name)
         .desired_width(f32::INFINITY)
         .font(theme::semibold(18.))
         .frame(Frame::NONE)
         .margin(egui::Margin { left: 0, right: 0, top: 4, bottom: 8 })
-        .hint_text("Tên widget")
+        .hint_text(t("Tên widget"))
         .char_limit(48);
     let r = ui.add(title);
     let line = Stroke::new(1., theme::white(if r.has_focus() { 130 } else { 40 }));
@@ -425,10 +456,10 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         let values = shared.values(w, source);
         if m.id == "clock" {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Mặt đồng hồ").color(TEXT));
+                ui.label(RichText::new(t("Mặt đồng hồ")).color(TEXT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     for (face, label) in
-                        [("analog", "Kim"), ("date", "Kèm ngày"), ("minimal", "Tối giản")]
+                        [("analog", t("Kim")), ("date", t("Kèm ngày")), ("minimal", t("Tối giản"))]
                     {
                         if theme::chip(ui, label, values.str("face") == face).clicked() {
                             shared.edit(ui.ctx(), &m.id, |c| {
@@ -443,7 +474,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 });
             });
         } else if m.id == "countdown" {
-            heading(ui, "Thời gian");
+            heading(ui, t("Thời gian"));
             let mut cx =
                 Cx { values: &values, editing: false, preview: false, actions: Vec::new() };
             if instance.controls(ui, &mut cx) {
@@ -500,20 +531,20 @@ fn item_actions(
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
     ui.spacing_mut().item_spacing.y = 6.;
     if state.deleting.as_ref() == Some(&key) {
-        if theme::primary(&mut ui, "Xác nhận xóa", ACCENT).clicked() {
+        if theme::primary(&mut ui, t("Xác nhận xóa"), ACCENT).clicked() {
             shared.remove_item(ui.ctx(), id, source);
             state.deleting = None;
         }
-        if ui.add(theme::solid_button("Hủy")).clicked() {
+        if ui.add(theme::solid_button(t("Hủy"))).clicked() {
             state.deleting = None;
         }
         return;
     }
-    if ui.add(theme::solid_button("Xóa")).clicked() {
+    if ui.add(theme::solid_button(t("Xóa"))).clicked() {
         state.deleting = Some(key);
     }
-    let hint = "Đưa widget về góc màn hình chính. Bạn cũng có thể kéo widget trên desktop.";
-    if ui.add(theme::solid_button("Đặt lại vị trí")).on_hover_text(hint).clicked() {
+    let hint = t("Đưa widget về góc màn hình chính. Bạn cũng có thể kéo widget trên desktop.");
+    if ui.add(theme::solid_button(t("Đặt lại vị trí"))).on_hover_text(hint).clicked() {
         let main = shared.monitors().into_iter().find(|m| m.primary);
         shared.edit(ui.ctx(), id, |c| {
             let item = c.copies.get_mut(source).unwrap();
@@ -551,7 +582,7 @@ fn field(ui: &mut Ui, f: &SettingField, values: &Values) -> Option<Value> {
                 .show_ui(ui, |ui| {
                     let own = crate::sound::files();
                     let built_in =
-                        crate::sound::TONES.iter().map(|(v, l)| ((*v).into(), (*l).into()));
+                        crate::sound::TONES.iter().map(|(v, l)| ((*v).into(), t(l).into()));
                     for (tone, label) in built_in.chain(own) {
                         let label: String = label;
                         if ui.selectable_label(tone == current, label).clicked() {
@@ -591,7 +622,7 @@ fn color(ui: &mut Ui, swatches: &[String], current: Color32) -> Option<Value> {
         }
     }
     let mut rgb = [current.r(), current.g(), current.b()];
-    if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Màu khác").changed() {
+    if ui.color_edit_button_srgb(&mut rgb).on_hover_text(t("Màu khác")).changed() {
         picked = Some(format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]));
     }
     picked.map(Value::from)

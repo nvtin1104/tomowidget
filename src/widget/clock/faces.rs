@@ -1,6 +1,7 @@
 //! Vẽ mặt đồng hồ. Chữ số nằm trong ô rộng bằng nhau để không nhảy khi đổi giây.
 
 use super::settings::Look;
+use crate::i18n::t as tr;
 use crate::theme::{self, MUTED, TEXT};
 use eframe::egui::{Color32, FontId, Painter, Pos2, Stroke, Vec2, pos2, vec2};
 use jiff::civil::DateTime;
@@ -89,7 +90,7 @@ fn paint_digital(
     let small = Digits::new(p, look.font, size * 0.42);
     let main = hour_minute(look, t);
     let seconds = format!("{:02}", t.second());
-    let half = if t.hour() < 12 { "SA" } else { "CH" };
+    let half = if t.hour() < 12 { tr("SA") } else { tr("CH") };
     let half_font = theme::semibold(size * 0.24);
 
     let main_w = big.run(&main, 0.0, 0.0, None);
@@ -201,17 +202,6 @@ fn paint_analog(p: &Painter, look: &Look<'_>, t: DateTime, accent: Color32, c: P
     }
     p.circle_filled(c, r * 0.065, if look.seconds { accent } else { TEXT });
     p.circle_filled(c, r * 0.025, theme::contrast(if look.seconds { accent } else { TEXT }));
-}
-
-pub fn date_text(format: &str, t: DateTime) -> String {
-    const LONG: [&str; 7] =
-        ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
-    let i = t.weekday().to_monday_zero_offset() as usize;
-    match format {
-        "short" => format!("{} {}/{}", super::DAYS[i], t.day(), t.month()),
-        "full" => format!("{:02}/{:02}/{}", t.day(), t.month(), t.year()),
-        _ => format!("{}, {} tháng {}", LONG[i], t.day(), t.month()),
-    }
 }
 
 pub fn foot(

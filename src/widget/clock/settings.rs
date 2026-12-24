@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::theme;
 use crate::widget::{FieldKind, SettingField, SettingGroup, Values};
 use eframe::egui::Color32;
@@ -15,15 +16,15 @@ pub fn schema(id: &str) -> Vec<SettingGroup> {
     }
     // Dùng chung cho mọi đồng hồ, chỉnh ở trang Cài đặt.
     all.push(SettingGroup::new(
-        "Báo thức",
-        vec![SettingField::new("alarms", "Bật báo thức", FieldKind::Toggle, true)],
+        t("Báo thức"),
+        vec![SettingField::new("alarms", t("Bật báo thức"), FieldKind::Toggle, true)],
     ));
     all.push(SettingGroup::new(
-        "Mặt đồng hồ",
+        t("Mặt đồng hồ"),
         vec![SettingField::choice(
             "face",
-            "Kiểu",
-            &[("date", "Kèm ngày"), ("minimal", "Tối giản"), ("analog", "Đồng hồ kim")],
+            t("Kiểu"),
+            &[("date", t("Kèm ngày")), ("minimal", t("Tối giản")), ("analog", t("Đồng hồ kim"))],
         )],
     ));
     all
@@ -45,80 +46,93 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     let mut style = vec![
         F::new(
             "scale",
-            "Kích thước",
+            t("Kích thước"),
             FieldKind::Slider { min: 0.7, max: 2.5, step: 0.05, percent: true },
             1.0,
         ),
-        color("accent", "Màu nhấn", "#DADADA"),
+        color("accent", t("Màu nhấn"), "#DADADA"),
     ];
     let mut format = vec![];
     if matches!(face, "timer" | "countdown") {
-        style.push(F::choice("font", "Phông chữ số", theme::DIGIT_FONTS));
-        style.push(color("digits", "Màu chữ số", "#DADADA"));
+        style.push(F::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS));
+        style.push(color("digits", t("Màu chữ số"), "#DADADA"));
         let option = match face {
-            "timer" => F::new("precision", "Hiện phần trăm giây", FieldKind::Toggle, true),
-            _ => F::new("show_target", "Kèm ngày đích", FieldKind::Toggle, true),
+            "timer" => F::new("precision", t("Hiện phần trăm giây"), FieldKind::Toggle, true),
+            _ => F::new("show_target", t("Kèm ngày đích"), FieldKind::Toggle, true),
         };
         style.push(option);
         if face == "timer" {
-            return vec![SettingGroup::new("Giao diện", style)];
+            return vec![SettingGroup::new(t("Giao diện"), style)];
         }
-        style.push(F::new("caption", "Hiện tên", FieldKind::Toggle, false));
-        style.push(F::new("progress", "Thanh tiến trình", FieldKind::Toggle, true));
-        return vec![SettingGroup::new("Giao diện", style), sound()];
+        style.push(F::new("caption", t("Hiện tên"), FieldKind::Toggle, false));
+        style.push(F::new("progress", t("Thanh tiến trình"), FieldKind::Toggle, true));
+        return vec![SettingGroup::new(t("Giao diện"), style), sound()];
     }
     if analog {
         style.push(F::choice(
             "dial",
-            "Mặt đồng hồ",
-            &[("classic", "Cổ điển"), ("dots", "Chấm tròn"), ("ring", "Vòng tròn")],
+            t("Mặt đồng hồ"),
+            &[("classic", t("Cổ điển")), ("dots", t("Chấm tròn")), ("ring", t("Vòng tròn"))],
         ));
         format.push(F::choice(
             "ticks",
-            "Vạch chia",
-            &[("all", "60 vạch"), ("hours", "12 vạch"), ("none", "Ẩn")],
+            t("Vạch chia"),
+            &[("all", t("60 vạch")), ("hours", t("12 vạch")), ("none", t("Ẩn"))],
         ));
-        format.push(F::new("roman", "Số La Mã", FieldKind::Toggle, false));
+        format.push(F::new("roman", t("Số La Mã"), FieldKind::Toggle, false));
         format.push(F::choice(
             "motion",
-            "Chuyển động",
-            &[("step", "Từng nhịp"), ("smooth", "Mượt")],
+            t("Chuyển động"),
+            &[("step", t("Từng nhịp")), ("smooth", t("Mượt"))],
         ));
     } else {
-        style.push(F::choice("font", "Phông chữ số", theme::DIGIT_FONTS));
-        format.push(F::choice("hours", "Định dạng giờ", &[("24", "24 giờ"), ("12", "12 giờ")]));
+        style.push(F::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS));
+        format.push(F::choice(
+            "hours",
+            t("Định dạng giờ"),
+            &[("24", t("24 giờ")), ("12", t("12 giờ"))],
+        ));
     }
-    for (key, label, default) in
-        [("hour", "giờ", "#DADADA"), ("minute", "phút", "#DADADA"), ("second", "giây", "#8F8F8F")]
-    {
-        let prefix = if analog { "Màu kim" } else { "Màu chữ" };
-        style.push(color(key, &format!("{prefix} {label}"), default));
+    let labels = if analog {
+        [t("Màu kim giờ"), t("Màu kim phút"), t("Màu kim giây")]
+    } else {
+        [t("Màu chữ giờ"), t("Màu chữ phút"), t("Màu chữ giây")]
+    };
+    let parts = [("hour", "#DADADA"), ("minute", "#DADADA"), ("second", "#8F8F8F")];
+    for ((key, default), label) in parts.into_iter().zip(labels) {
+        style.push(color(key, label, default));
     }
     format.push(F::new(
         "seconds",
-        if analog { "Hiện kim giây" } else { "Hiện giây" },
+        if analog { t("Hiện kim giây") } else { t("Hiện giây") },
         FieldKind::Toggle,
         true,
     ));
     if face == "date" {
-        style.push(F::choice("date_font", "Phông chữ ngày", theme::DIGIT_FONTS));
-        style.push(color("date_color", "Màu ngày", "#8F8F8F"));
+        style.push(F::choice("date_font", t("Phông chữ ngày"), theme::DIGIT_FONTS));
+        style.push(color("date_color", t("Màu ngày"), "#8F8F8F"));
+        let sample = jiff::civil::date(2026, 12, 23).at(0, 0, 0, 0);
+        let [long, short, full] = ["long", "short", "full"].map(|f| crate::i18n::date(f, sample));
         format.push(F::choice(
             "date_format",
-            "Ngày",
-            &[("long", "Thứ Tư, 23 tháng 12"), ("short", "T4 23/12"), ("full", "23/12/2026")],
+            t("Ngày"),
+            &[("long", &long), ("short", &short), ("full", &full)],
         ));
     }
-    vec![SettingGroup::new("Giao diện", style), SettingGroup::new("Định dạng", format), sound()]
+    vec![
+        SettingGroup::new(t("Giao diện"), style),
+        SettingGroup::new(t("Định dạng"), format),
+        sound(),
+    ]
 }
 fn sound() -> SettingGroup {
     SettingGroup::new(
-        "Âm báo",
+        t("Âm báo"),
         vec![
-            SettingField::new("tone", "Kiểu", FieldKind::Tone, crate::sound::DEFAULT),
+            SettingField::new("tone", t("Kiểu"), FieldKind::Tone, crate::sound::DEFAULT),
             SettingField::new(
                 "volume",
-                "Âm lượng",
+                t("Âm lượng"),
                 FieldKind::Slider { min: 0.0, max: 1.0, step: 0.05, percent: true },
                 0.6,
             ),

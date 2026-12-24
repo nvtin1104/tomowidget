@@ -8,6 +8,7 @@ mod panels;
 mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Tick, Values, Widget};
+use crate::i18n::{self, t as tr, tf};
 use crate::theme::{self, Icon, MUTED};
 use controls::Press;
 use eframe::egui::{Align2, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
@@ -17,7 +18,7 @@ use settings::Look;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-const DAYS: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+pub(crate) const DAYS: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 const PANEL_WIDTH: f32 = 292.0;
 const PANEL_PAD: f32 = 14.0;
 
@@ -45,24 +46,27 @@ impl Clock {
             engine.alarms.iter().filter_map(|a| a.next.map(|at| (at, a))).min_by_key(|(at, _)| *at);
         let snooze = engine.snoozed.iter().min_by_key(|s| s.at);
         let label = if let Some(r) = engine.ringing.first() {
-            format!("Đến giờ · {}", r.label)
+            tf("Đến giờ · {}", i18n::name(&r.label))
         } else if let Some(s) = snooze {
-            format!("Báo lại · {}", s.label)
+            tf("Báo lại · {}", i18n::name(&s.label))
         } else if let Some((at, a)) = next {
-            format!("{:02}:{:02} · {}", at.hour(), at.minute(), a.label)
+            format!("{:02}:{:02} · {}", at.hour(), at.minute(), i18n::name(&a.label))
         } else if !engine.missed.is_empty() {
-            "Đã lỡ báo thức".into()
+            tr("Đã lỡ báo thức").into()
         } else if engine.alarms.is_empty() {
-            "Thêm báo thức".to_owned()
+            tr("Thêm báo thức").to_owned()
         } else {
-            "Báo thức đã tắt".to_owned()
+            tr("Báo thức đã tắt").to_owned()
         };
         let full = ui.max_rect();
         size.x = size.x.max(174.);
         let viewport = ui.ctx().viewport_id();
         let open = expanded.contains(&viewport) && !cx.preview;
-        let label =
-            if open && engine.ringing.is_empty() { "Đóng báo thức".to_owned() } else { label };
+        let label = if open && engine.ringing.is_empty() {
+            tr("Đóng báo thức").to_owned()
+        } else {
+            label
+        };
         let y = full.top() + size.y + 5.;
         let ringing = !engine.ringing.is_empty();
         let accent = cx.values.color("accent");
@@ -80,7 +84,7 @@ impl Clock {
                 eframe::egui::WidgetInfo::labeled(
                     eframe::egui::Role::Button,
                     ui.is_enabled(),
-                    "Quản lý báo thức",
+                    tr("Quản lý báo thức"),
                 )
             });
             if !ringing && (response.hovered() || open) {
@@ -240,24 +244,24 @@ impl Widget for Clock {
         let (name, enabled, dirty) = if self.id == "timer" {
             let elapsed = engine.stopwatch.elapsed(now.ms) > 0;
             match (engine.stopwatch.started.is_some(), elapsed) {
-                (true, _) => ("Tạm dừng", true, true),
-                (false, true) => ("Tiếp tục", true, true),
-                (false, false) => ("Bắt đầu", true, false),
+                (true, _) => (tr("Tạm dừng"), true, true),
+                (false, true) => (tr("Tiếp tục"), true, true),
+                (false, false) => (tr("Bắt đầu"), true, false),
             }
         } else {
             let c = engine.countdown(now);
             match c.phase {
-                Phase::Ready => ("Bắt đầu", c.left(now) > 0, false),
-                Phase::Running if c.fixed => ("Dừng", true, true),
-                Phase::Running => ("Tạm dừng", true, true),
-                Phase::Paused(_) => ("Tiếp tục", true, true),
-                Phase::Done => ("Bắt đầu lại", !c.fixed, true),
+                Phase::Ready => (tr("Bắt đầu"), c.left(now) > 0, false),
+                Phase::Running if c.fixed => (tr("Dừng"), true, true),
+                Phase::Running => (tr("Tạm dừng"), true, true),
+                Phase::Paused(_) => (tr("Tiếp tục"), true, true),
+                Phase::Done => (tr("Bắt đầu lại"), !c.fixed, true),
             }
         };
         let mut changed = false;
         let mut left =
             ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::left_to_right(Align::Max)));
-        if left.add_enabled(dirty, theme::solid_button("Đặt lại")).clicked() {
+        if left.add_enabled(dirty, theme::solid_button(tr("Đặt lại"))).clicked() {
             self.reset(engine, now);
             changed = true;
         }
@@ -286,7 +290,7 @@ impl Widget for Clock {
             let center = pos2(full.center().x, full.top() + pad.y + face.y / 2.);
             faces::paint(&p, &look, now.local, look.accent, center, 1.);
             if look.face == "date" {
-                let date = faces::date_text(look.date_format, now.local);
+                let date = i18n::date(look.date_format, now.local);
                 let font = theme::digits(v.str("date_font"), 12.5 * scale);
                 size.y += 24. * scale;
                 size.x = size.x.max(faces::foot_width(&p, &date, "", &font) + pad.x * 1.6);
@@ -368,7 +372,7 @@ fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
         full.right_top() + vec2(-side * 0.78, side * 0.78),
         Vec2::splat(side),
     );
-    if theme::icon_button(ui, rect, Icon::Settings, "Cài đặt", MUTED).clicked() {
+    if theme::icon_button(ui, rect, Icon::Settings, tr("Cài đặt"), MUTED).clicked() {
         cx.actions.push(Action::OpenSettings);
     }
 }
@@ -402,13 +406,13 @@ impl Clock {
         }
         if caption {
             let name = Some(v.str("item.name")).filter(|n| !n.trim().is_empty());
-            let name = name.unwrap_or("Đếm ngược");
+            let name = name.map_or_else(|| tr("Đếm ngược").to_owned(), i18n::name);
             let label = if done {
-                format!("Hết giờ · {name}")
+                tf("Hết giờ · {}", name)
             } else if v.bool("show_target") && c.fixed {
-                format!("{name} · {}", faces::date_text("full", c.target))
+                format!("{name} · {}", i18n::date("full", c.target))
             } else {
-                name.to_owned()
+                name
             };
             let color = if done { accent } else { MUTED.gamma_multiply(fade) };
             let font = theme::semibold(12. * scale);
@@ -434,9 +438,9 @@ impl Clock {
                 eframe::egui::Button::new(text).fill(fill).min_size(vec2(half, 30.))
             };
             let fixed = c.fixed;
-            let restart =
-                !fixed && row.add(button("Chạy lại", accent, theme::contrast(accent))).clicked();
-            let stop = row.add(button("Tắt", theme::white(24), theme::TEXT)).clicked();
+            let restart = !fixed
+                && row.add(button(tr("Chạy lại"), accent, theme::contrast(accent))).clicked();
+            let stop = row.add(button(tr("Tắt"), theme::white(24), theme::TEXT)).clicked();
             if restart || stop {
                 let engine = &mut self.lock().engine;
                 if restart {

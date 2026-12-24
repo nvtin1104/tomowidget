@@ -9,12 +9,19 @@ use std::{fs, io};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     version: u32,
+    /// Mã ngôn ngữ giao diện, xem `i18n::Lang`.
+    #[serde(default = "default_language")]
+    pub language: String,
     pub widgets: BTreeMap<String, WidgetConfig>,
+}
+
+fn default_language() -> String {
+    crate::i18n::Lang::default().code().to_owned()
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 7, widgets: BTreeMap::new() }
+        Self { version: 7, language: default_language(), widgets: BTreeMap::new() }
     }
 }
 
@@ -445,7 +452,7 @@ mod tests {
     #[test]
     fn splits_v2_without_duplicate_timers() {
         let path = temp("v2");
-        let mut old = Config { version: 2, widgets: Default::default() };
+        let mut old = Config { version: 2, ..Default::default() };
         for face in ["minimal", "date"] {
             let w = old.widgets.entry(face.into()).or_default();
             w.enabled = true;
@@ -473,7 +480,7 @@ mod tests {
     #[test]
     fn clock_inherits_old_alarm_once() {
         let path = temp("merge");
-        let mut old = Config { version: 3, widgets: Default::default() };
+        let mut old = Config { version: 3, ..Default::default() };
         let original = old.widgets.entry("clock".into()).or_default();
         original.enabled = true;
         original.monitors.push("A".into());
@@ -503,7 +510,7 @@ mod tests {
             (true, true, vec!["B", "C"]),
             (false, false, vec![]),
         ] {
-            let mut old = Config { version: 3, widgets: Default::default() };
+            let mut old = Config { version: 3, ..Default::default() };
             let clock = WidgetConfig {
                 enabled,
                 multiple,
@@ -527,7 +534,7 @@ mod tests {
     #[test]
     fn migrates_v4_into_separate_items_once() {
         let path = temp("lists");
-        let mut cfg = Config { version: 4, widgets: Default::default() };
+        let mut cfg = Config { version: 4, ..Default::default() };
         let group = cfg.widgets.entry("countdown".into()).or_default();
         group.enabled = true;
         group.monitors.push("B".into());
@@ -552,7 +559,7 @@ mod tests {
     #[test]
     fn splits_v5_timer_and_countdown_without_losing_data() {
         let path = temp("modes");
-        let mut cfg = Config { version: 5, widgets: Default::default() };
+        let mut cfg = Config { version: 5, ..Default::default() };
         let group = cfg.widgets.entry("timer".into()).or_default();
         group.serial = 3;
         let countdown = serde_json::json!([
@@ -593,7 +600,7 @@ mod tests {
     #[test]
     fn moves_v6_timer_to_countdown_and_keeps_stopwatch() {
         let path = temp("timers");
-        let mut cfg = Config { version: 6, widgets: Default::default() };
+        let mut cfg = Config { version: 6, ..Default::default() };
         let item = cfg.widgets.entry("timer".into()).or_default().copies.entry("a".into());
         let item = item.or_default();
         item.visible = true;

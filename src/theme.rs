@@ -61,7 +61,7 @@ pub fn digits(name: &str, size: f32) -> FontId {
 }
 
 pub fn install(ctx: &Context) {
-    ctx.set_fonts(fonts());
+    install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         let v = &mut style.visuals;
@@ -104,15 +104,49 @@ pub fn install(ctx: &Context) {
     });
 }
 
-fn fonts() -> FontDefinitions {
+/// Gọi lại khi đổi ngôn ngữ, vì thứ tự font chữ Hán phụ thuộc ngôn ngữ.
+pub fn install_fonts(ctx: &Context) {
+    ctx.set_fonts(fonts(crate::i18n::lang()));
+}
+
+fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
+    use crate::i18n::Lang;
     let mut defs = FontDefinitions::default();
     let fallback = defs.families[&FontFamily::Proportional].clone();
     let dir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
     let dir = std::path::Path::new(&dir).join("Fonts");
+    let load = |file: &str| {
+        let data = crate::platform::windows::map_file(&dir.join(file))?;
+        Some(FontData::from_blob(Arc::new(data), 0))
+    };
+
+    // Cùng một mã chữ Hán có nét khác nhau giữa các nước, nên font của ngôn ngữ đang dùng đứng
+    // trước. Các font kia vẫn có mặt để hiện đúng tên do người dùng nhập.
+    let (zh, ko, ja) = (
+        ["msyh.ttc", "msyhbd.ttc"],
+        ["malgun.ttf", "malgunbd.ttf"],
+        ["YuGothM.ttc", "YuGothB.ttc"],
+    );
+    let order = match lang {
+        Lang::Ja => [ja, zh, ko],
+        Lang::Ko => [ko, zh, ja],
+        _ => [zh, ja, ko],
+    };
+    let mut east = [Vec::new(), Vec::new()];
+    for files in order {
+        for (list, file) in east.iter_mut().zip(files) {
+            if let Some(data) = load(file) {
+                defs.font_data.insert(file.to_owned(), Arc::new(data));
+                list.push(file.to_owned());
+            }
+        }
+    }
+
     let mut add = |family: FontFamily, file: &str, axes: &[(&[u8; 4], f32)]| {
-        let mut chain = fallback.clone();
-        if let Ok(bytes) = std::fs::read(dir.join(file)) {
-            let mut data = FontData::from_owned(bytes);
+        let bold = family == FontFamily::Name("semibold".into());
+        let mut chain = east[usize::from(bold)].clone();
+        chain.extend(fallback.iter().cloned());
+        if let Some(mut data) = load(file) {
             for (tag, value) in axes {
                 data.tweak.coords.push(*tag, *value);
             }

@@ -295,6 +295,13 @@ pub fn report_config_error(message: &str) {
     }
 }
 
+/// Ánh xạ tệp vào bộ nhớ thay vì đọc hết: font chữ Á nặng hàng chục MB nhưng chỉ dùng vài trang.
+pub fn map_file(path: &std::path::Path) -> Option<memmap2::Mmap> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: chỉ dùng cho font hệ thống; Windows không cho cắt ngắn tệp đang được ánh xạ.
+    unsafe { memmap2::Mmap::map(&file) }.ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

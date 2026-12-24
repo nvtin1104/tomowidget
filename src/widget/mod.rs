@@ -5,6 +5,7 @@
 
 pub mod clock;
 
+use crate::i18n::t;
 use eframe::egui::{Color32, Rect, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,35 +72,35 @@ impl SettingGroup {
 /// Nhóm cài đặt mà app cung cấp sẵn cho mọi widget.
 pub fn window_settings() -> SettingGroup {
     SettingGroup::new(
-        "Hiển thị",
+        t("Hiển thị"),
         vec![
             SettingField::new(
                 "window.opacity",
-                "Độ mờ nền",
+                t("Độ mờ nền"),
                 FieldKind::Slider { min: 0.0, max: 1.0, step: 0.01, percent: true },
                 0.72,
             ),
             SettingField::new(
                 "window.background",
-                "Màu nền",
+                t("Màu nền"),
                 FieldKind::Color(vec!["#161616".into(), "#232323".into(), "#333333".into()]),
                 "#161616",
             ),
-            SettingField::new("window.border", "Hiện viền", FieldKind::Toggle, true),
+            SettingField::new("window.border", t("Hiện viền"), FieldKind::Toggle, true),
             SettingField::new(
                 "window.edge",
-                "Màu viền",
+                t("Màu viền"),
                 FieldKind::Color(vec!["#DADADA".into(), "#8F8F8F".into(), "#5C5C5C".into()]),
                 "#DADADA",
             ),
             SettingField::new(
                 "window.radius",
-                "Bo góc",
+                t("Bo góc"),
                 FieldKind::Slider { min: 0., max: 40., step: 1., percent: false },
                 8.,
             ),
-            SettingField::new("window.blur", "Làm mờ hậu cảnh", FieldKind::Toggle, true),
-            SettingField::new("window.lock", "Khóa vị trí", FieldKind::Toggle, false),
+            SettingField::new("window.blur", t("Làm mờ hậu cảnh"), FieldKind::Toggle, true),
+            SettingField::new("window.lock", t("Khóa vị trí"), FieldKind::Toggle, false),
         ],
     )
 }
