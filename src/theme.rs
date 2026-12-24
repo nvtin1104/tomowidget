@@ -78,6 +78,12 @@ pub const HAND: egui::CursorIcon = egui::CursorIcon::PointingHand;
 pub fn install(ctx: &Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
+    ctx.options_mut(|o| {
+        // Ctrl + lăn chuột để cuộn ngang. egui mặc định dùng Ctrl để phóng to, app không cần.
+        o.input_options.zoom_modifier = egui::Modifiers::NONE;
+        o.input_options.horizontal_scroll_modifier =
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    });
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         let v = &mut style.visuals;
         v.panel_fill = BG;
@@ -344,6 +350,9 @@ pub enum Icon {
     Alarm,
     Countdown,
     Settings,
+    Minimize,
+    Maximize,
+    Restore,
     Close,
     Play,
     Pause,
@@ -434,6 +443,14 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
                 p.circle_filled(at(x, y), r * 0.26, color);
             }
         }
+        Icon::Minimize => line(&[(-0.7, 0.0), (0.7, 0.0)]),
+        Icon::Maximize => {
+            line(&[(-0.7, -0.7), (0.7, -0.7), (0.7, 0.7), (-0.7, 0.7), (-0.7, -0.7)]);
+        }
+        Icon::Restore => {
+            line(&[(-0.8, -0.35), (0.35, -0.35), (0.35, 0.8), (-0.8, 0.8), (-0.8, -0.35)]);
+            line(&[(-0.35, -0.35), (-0.35, -0.8), (0.8, -0.8), (0.8, 0.35), (0.35, 0.35)]);
+        }
         Icon::Close => {
             line(&[(-0.7, -0.7), (0.7, 0.7)]);
             line(&[(0.7, -0.7), (-0.7, 0.7)]);
@@ -470,5 +487,57 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
             line(&[(-0.3, -0.6), (-0.3, -0.95), (0.3, -0.95), (0.3, -0.6)]);
             line(&[(-0.6, -0.6), (-0.5, 0.95), (0.5, 0.95), (0.6, -0.6)]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, MouseWheelUnit, RawInput, ScrollArea, TouchPhase};
+
+    /// Lăn chuột trên một hàng ngang nằm trong trang dọc, trả về (độ cuộn ngang, độ cuộn dọc).
+    fn wheel_over_row(modifiers: Modifiers) -> (f32, f32) {
+        let ctx = Context::default();
+        install(&ctx);
+        let mut offset = (0., 0.);
+        for frame in 0..30 {
+            let mut events =
+                vec![Event::PointerMoved(pos2(100., 50.)), Event::ModifiersChanged(modifiers)];
+            if frame == 3 {
+                events.push(Event::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: vec2(0., -2.),
+                    phase: TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers,
+                });
+            }
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300., 200.))),
+                time: Some(f64::from(frame) / 60.),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let page = ScrollArea::vertical().show(ui, |ui| {
+                    let row = ScrollArea::horizontal().show(ui, |ui| {
+                        ui.allocate_exact_size(vec2(2000., 150.), Sense::hover());
+                    });
+                    ui.allocate_exact_size(vec2(100., 2000.), Sense::hover());
+                    row.state.clamped_offset().x
+                });
+                offset = (page.inner, page.state.clamped_offset().y);
+            });
+            out.textures_delta.clear();
+        }
+        offset
+    }
+
+    #[test]
+    fn rows_scroll_sideways_only_with_ctrl() {
+        let (x, y) = wheel_over_row(Modifiers::NONE);
+        assert!(x == 0. && y > 0., "{x} {y}");
+        let (x, y) = wheel_over_row(Modifiers::CTRL | Modifiers::COMMAND);
+        assert!(x > 0. && y == 0., "{x} {y}");
     }
 }

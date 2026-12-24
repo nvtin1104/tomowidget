@@ -78,7 +78,7 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 11] = [
+const KEPT_BY_TEMPLATES: [&str; 13] = [
     "window.lock",
     "scale",
     "precision",
@@ -86,7 +86,9 @@ const KEPT_BY_TEMPLATES: [&str; 11] = [
     "show_target",
     "tone",
     "volume",
-    // Nhân vật chọn riêng, đi cùng giao diện nào cũng được.
+    // Add-on chọn riêng, đi cùng giao diện nào cũng được.
+    "shape",
+    "shape_eyes",
     "pet",
     "pet_size",
     "pet_hair",

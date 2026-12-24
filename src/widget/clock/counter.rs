@@ -142,12 +142,14 @@ impl<'a> Skin<'a> {
         match (self.progress, r.fraction) {
             (Progress::Fill, Some(fraction)) => {
                 let right = full.left() + full.width() * fraction;
-                let clip = Rect::from_min_max(full.min, pos2(right, full.bottom()));
-                p.with_clip_rect(clip.intersect(p.clip_rect())).rect_filled(
-                    full,
-                    self.radius,
-                    accent.gamma_multiply(0.24),
-                );
+                // Tai cũng đổ màu theo khung.
+                let top = full.top() - frame::ears(v, s);
+                let clip = Rect::from_min_max(pos2(full.left(), top), pos2(right, full.bottom()));
+                let p = p.with_clip_rect(clip.intersect(p.clip_rect()));
+                let color = accent.gamma_multiply(0.24);
+                if !frame::fill(&p, v, full, s, self.radius, color) {
+                    p.rect_filled(full, self.radius, color);
+                }
             }
             (Progress::Line | Progress::Segments, Some(fraction)) => {
                 let thick = self.thick * s;
@@ -356,12 +358,13 @@ mod tests {
                     ("caption".to_owned(), true.into()),
                     ("spacing".to_owned(), 0.2.into()),
                     ("pet".to_owned(), "girl".into()),
+                    ("shape".to_owned(), "cat".into()),
                 ]
                 .into();
                 template.apply(&widget.settings(), &mut stored);
                 assert!(!stored.contains_key("spacing"));
                 let values = Values::resolve(&groups, &stored);
-                assert_eq!(values.str("pet"), "girl");
+                assert_eq!((values.str("pet"), values.str("shape")), ("girl", "cat"));
                 assert!(values.bool("caption") && values.f32("scale") == 1.5);
                 // Giá trị sai khóa hoặc ngoài khoảng sẽ bị resolve bỏ qua.
                 let mut expected = values.clone();
@@ -372,7 +375,7 @@ mod tests {
                 assert!(seen.iter().all(|v| !v.same(&values)), "{}", template.name);
                 seen.push(values);
             }
-            assert_eq!(seen.len(), 8);
+            assert_eq!(seen.len(), 5);
         }
     }
 

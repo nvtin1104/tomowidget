@@ -3,7 +3,9 @@
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
-use crate::widget::{Action, Cx, FieldKind, SettingField, Values, Widget, window_settings};
+use crate::widget::{
+    Action, Cx, FieldKind, SettingField, SettingGroup, Values, Widget, window_settings,
+};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Id, Layout, Mesh, Panel, Rect,
@@ -79,9 +81,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         state.page = Some(Page::Item(id, key));
     }
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, theme::RADIUS, BG);
+    // Cửa sổ phóng to phủ kín màn hình nên không bo góc.
+    let radius = if maximized(ui) { CornerRadius::ZERO } else { theme::RADIUS };
+    ui.painter().rect_filled(full, radius, BG);
 
-    let left = CornerRadius { nw: theme::RADIUS.nw, sw: theme::RADIUS.sw, ne: 0, se: 0 };
+    let left = CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
     Panel::left("widgets")
         .exact_size(232.0)
         .resizable(false)
@@ -113,7 +117,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.push_id((&id, &key), |ui| detail(shared, ui, &**w, &key, state));
             }
         });
-    ui.painter().rect_stroke(full, theme::RADIUS, theme::hairline(), StrokeKind::Inside);
+    ui.painter().rect_stroke(full, radius, theme::hairline(), StrokeKind::Inside);
 }
 
 /// Trang đang mở. Mục không còn tồn tại thì chuyển sang mục đang hiện đầu tiên,
@@ -142,8 +146,16 @@ fn alarms_on(shared: &Shared) -> bool {
     clock(shared).is_some_and(|w| shared.values(w, "").bool("alarms"))
 }
 
+fn maximized(ui: &Ui) -> bool {
+    ui.input(|i| i.viewport().maximized == Some(true))
+}
+
+/// Vùng kéo cửa sổ; bấm đúp để phóng to hoặc khôi phục.
 fn drag_window(ui: &Ui, rect: Rect, id: &str) {
-    if ui.interact(rect, Id::unique(id), Sense::DRAG).drag_started() {
+    let r = ui.interact(rect, Id::unique(id), Sense::CLICK | Sense::DRAG);
+    if r.double_clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized(ui)));
+    } else if r.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
 }
@@ -151,9 +163,25 @@ fn drag_window(ui: &Ui, rect: Rect, id: &str) {
 fn title_bar(ui: &mut Ui) {
     let rect = ui.max_rect();
     drag_window(ui, rect, "title-drag");
-    let close =
-        Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), vec2(30.0, 30.0));
-    let r = theme::icon_button(ui, close, Icon::Close, t("Thu về khay"), MUTED);
+    let button = |from_right: f32| {
+        Rect::from_center_size(pos2(rect.right() - from_right, rect.center().y), vec2(30.0, 30.0))
+    };
+    let name = t("Thu nhỏ xuống thanh tác vụ");
+    let r = theme::icon_button(ui, button(93.0), Icon::Minimize, name, MUTED);
+    if r.on_hover_text(name).clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+    let full = maximized(ui);
+    let (icon, name) = if full {
+        (Icon::Restore, t("Khôi phục kích thước"))
+    } else {
+        (Icon::Maximize, t("Phóng to"))
+    };
+    let r = theme::icon_button(ui, button(59.0), icon, name, MUTED);
+    if r.on_hover_text(name).clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!full));
+    }
+    let r = theme::icon_button(ui, button(25.0), Icon::Close, t("Thu về khay"), MUTED);
     if r.on_hover_text(t("Thu về khay, widget vẫn chạy")).clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
     }
@@ -502,16 +530,20 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             }
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
-        // Nhân vật là phần riêng, đứng ngay sau mẫu giao diện.
-        let (pet, own): (Vec<_>, Vec<_>) = w
+        // Add-on là phần riêng, đứng ngay sau mẫu giao diện.
+        let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()
-            .partition(|g| g.fields.iter().any(|f| f.key == "pet"));
-        for group in pet.into_iter().chain([window_settings()]).chain(own) {
+            .partition(|g| g.fields.iter().any(|f| ADDONS.contains(&f.key.as_str())));
+        for group in extra.into_iter().chain([window_settings()]).chain(own) {
             if m.id == "clock" && group.fields.iter().any(|f| f.key == "tone") {
                 continue;
             }
             heading(ui, &group.title);
+            addons(shared, ui, w, source, &group, &values);
+            if !group.fields.iter().any(|f| relevant(&f.key, &values)) {
+                continue;
+            }
             theme::card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 for f in &group.fields {
@@ -539,7 +571,47 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     });
 }
 
-/// Đang chọn nhân vật hoặc hình khung. Dải trong suốt của chúng không làm mờ được.
+/// Phần gắn thêm vào khung, bật tắt bằng ô ảnh thay vì một dòng cài đặt.
+const ADDONS: [&str; 2] = ["shape", "pet"];
+
+/// Các ô add-on, mỗi ô là ảnh thật của widget đang chỉnh khi gắn riêng phần đó.
+fn addons(
+    shared: &Shared,
+    ui: &mut Ui,
+    w: &dyn Widget,
+    source: &str,
+    group: &SettingGroup,
+    values: &Values,
+) {
+    let all: Vec<_> = group.fields.iter().filter(|f| ADDONS.contains(&f.key.as_str())).collect();
+    if all.is_empty() {
+        return;
+    }
+    let width = card_width(ui.available_width());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = CARD_GAP;
+        for f in all {
+            let FieldKind::Choice(options) = &f.kind else { continue };
+            let Some((with, _)) = options.last() else { continue };
+            let mut look = values.clone();
+            for key in ADDONS {
+                look.set(key, if key == f.key { with.as_str() } else { "none" });
+            }
+            let on = chosen(values, &f.key);
+            if template_card(ui, w, width, &f.label, on, &look) {
+                let new = if on { "none" } else { with.as_str() };
+                shared.edit(ui.ctx(), &w.manifest().id, |c| {
+                    if let Some(item) = c.copies.get_mut(source) {
+                        item.values.insert(f.key.clone(), new.into());
+                    }
+                });
+            }
+        }
+    });
+    ui.add_space(4.);
+}
+
+/// Đang bật add-on. Dải trong suốt của chúng không làm mờ được.
 fn chosen(v: &Values, key: &str) -> bool {
     !matches!(v.str(key), "" | "none")
 }
@@ -547,6 +619,8 @@ fn chosen(v: &Values, key: &str) -> bool {
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
 fn relevant(key: &str, v: &Values) -> bool {
     match key {
+        // Đã có ô bật tắt riêng.
+        "shape" | "pet" => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
@@ -554,9 +628,7 @@ fn relevant(key: &str, v: &Values) -> bool {
         }
         "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
         "shape_eyes" => chosen(v, "shape"),
-        // Khung có tai là một mảng đặc, không viền.
-        "window.opacity" | "window.border" => !chosen(v, "shape"),
-        "window.edge" => v.bool("window.border") && !chosen(v, "shape"),
+        "window.edge" => v.bool("window.border"),
         "second" | "motion" => v.bool("seconds"),
         "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),
         "digits_alt" => v.bool("two_tone"),
@@ -570,6 +642,14 @@ fn relevant(key: &str, v: &Values) -> bool {
     }
 }
 
+const CARD_GAP: f32 = 10.;
+/// Số ô mẫu thấy được. Lẻ để ô cuối bị cắt dở, cho thấy còn cuộn được.
+const CARDS_SHOWN: f32 = 4.35;
+
+fn card_width(room: f32) -> f32 {
+    ((room - CARD_GAP * CARDS_SHOWN.floor()) / CARDS_SHOWN).floor()
+}
+
 /// Hàng mẫu có sẵn cuộn ngang, mỗi ô là ảnh thật của widget với mẫu đó.
 fn templates(
     shared: &Shared,
@@ -579,9 +659,6 @@ fn templates(
     source: &str,
     values: &Values,
 ) {
-    const GAP: f32 = 10.;
-    /// Lẻ để ô cuối bị cắt dở, cho thấy còn cuộn được.
-    const SHOWN: f32 = 4.35;
     let all = w.templates();
     if all.is_empty() {
         return;
@@ -610,7 +687,7 @@ fn templates(
     });
     ui.add_space(2.);
     let room = ui.available_width();
-    let width = ((room - GAP * SHOWN.floor()) / SHOWN).floor();
+    let width = card_width(room);
     let mut area = ScrollArea::horizontal()
         .id_salt(("templates", &id, source))
         .auto_shrink([false, true])
@@ -622,24 +699,22 @@ fn templates(
     if !ui.data(|d| d.get_temp(opened).unwrap_or(false)) {
         ui.data_mut(|d| d.insert_temp(opened, true));
         let at = options.iter().position(|(_, same, _)| *same).unwrap_or(0) as f32;
-        area = area.horizontal_scroll_offset((at * (width + GAP) - (room - width) / 2.).max(0.));
+        area =
+            area.horizontal_scroll_offset((at * (width + CARD_GAP) - (room - width) / 2.).max(0.));
     }
-    ui.scope(|ui| {
-        // Bánh xe chuột thường cũng cuộn ngang; tới mép thì trang cuộn tiếp.
-        ui.style_mut().always_scroll_the_only_direction = true;
-        area.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                for (template, selected, look) in &options {
-                    if template_card(ui, w, width, &template.name, *selected, look) {
-                        shared.edit(ui.ctx(), &id, |c| {
-                            if let Some(item) = c.copies.get_mut(source) {
-                                template.apply(&own, &mut item.values);
-                            }
-                        });
-                    }
+    // Lăn chuột thường cuộn trang; giữ Ctrl mới cuộn ngang, xem `theme::install`.
+    area.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CARD_GAP;
+            for (template, selected, look) in &options {
+                if template_card(ui, w, width, &template.name, *selected, look) {
+                    shared.edit(ui.ctx(), &id, |c| {
+                        if let Some(item) = c.copies.get_mut(source) {
+                            template.apply(&own, &mut item.values);
+                        }
+                    });
                 }
-            });
+            }
         });
     });
 }

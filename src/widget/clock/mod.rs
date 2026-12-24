@@ -863,62 +863,60 @@ mod tests {
         theme::install(&ctx);
         let clock = Clock::new("countdown", "");
         let mut time = 0.;
-        for pet in ["cat", "girl", "boy", "catgirl"] {
-            let values = Values::resolve(
-                &crate::widget::all_settings(&clock),
-                &[("pet".to_owned(), pet.into())].into(),
-            );
-            let now = Now::read();
-            let mut done = Countdown::new(now);
-            done.start = now.local.checked_sub(300.seconds()).unwrap();
-            (done.target, done.phase) = (now.local, Phase::Done);
-            clock.lock().engine.countdowns = vec![done];
-            assert!(clock.tick(&values).sound.is_some());
-            let head = clock.headroom(&values);
-            let mut draw = |events| {
-                time += 0.05;
-                let mut cx = Cx {
-                    values: &values,
-                    editing: false,
-                    preview: false,
-                    hit: Vec::new(),
-                    pointer: None,
-                    actions: vec![],
-                };
-                let screen = Rect::from_min_size(Pos2::ZERO, vec2(172., 66. + head));
-                let input = RawInput {
-                    events,
-                    time: Some(time),
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| {
-                    let mut panel = screen;
-                    panel.min.y += head;
-                    let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
-                    clock.ui(&mut inner, &mut cx);
-                });
-                out.textures_delta.clear();
-                let hit = cx.hit[0];
-                assert!(screen.contains_rect(hit), "{pet} {hit:?}");
-                hit
+        let values = Values::resolve(
+            &crate::widget::all_settings(&clock),
+            &[("pet".to_owned(), "girl".into())].into(),
+        );
+        let now = Now::read();
+        let mut done = Countdown::new(now);
+        done.start = now.local.checked_sub(300.seconds()).unwrap();
+        (done.target, done.phase) = (now.local, Phase::Done);
+        clock.lock().engine.countdowns = vec![done];
+        assert!(clock.tick(&values).sound.is_some());
+        let head = clock.headroom(&values);
+        let mut draw = |events| {
+            time += 0.05;
+            let mut cx = Cx {
+                values: &values,
+                editing: false,
+                preview: false,
+                hit: Vec::new(),
+                pointer: None,
+                actions: vec![],
             };
-            // Chờ nhân vật chạy về chỗ gọi.
-            for _ in 0..100 {
-                draw(vec![]);
-            }
-            let pos = draw(vec![]).left_center() + vec2(12., 0.);
-            for pressed in [true, false] {
-                let (button, modifiers) = (PointerButton::Primary, Default::default());
-                let press = Event::PointerButton { pos, button, pressed, modifiers };
-                draw(vec![Event::PointerMoved(pos), press]);
-            }
-            assert_eq!(clock.lock().engine.countdowns[0].phase, Phase::Ready, "{pet}");
-            assert!(clock.tick(&values).sound.is_none());
-            // Đang vui mừng thì bấm không khởi động lại gì.
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(172., 66. + head));
+            let input = RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let mut panel = screen;
+                panel.min.y += head;
+                let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
+                clock.ui(&mut inner, &mut cx);
+            });
+            out.textures_delta.clear();
+            let hit = cx.hit[0];
+            assert!(screen.contains_rect(hit), "{hit:?}");
+            hit
+        };
+        // Chờ nhân vật chạy về chỗ gọi.
+        for _ in 0..100 {
             draw(vec![]);
-            assert!(!clock.running());
         }
+        let pos = draw(vec![]).left_center() + vec2(12., 0.);
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Default::default());
+            let press = Event::PointerButton { pos, button, pressed, modifiers };
+            draw(vec![Event::PointerMoved(pos), press]);
+        }
+        assert_eq!(clock.lock().engine.countdowns[0].phase, Phase::Ready);
+        assert!(clock.tick(&values).sound.is_none());
+        // Đang vui mừng thì bấm không khởi động lại gì.
+        draw(vec![]);
+        assert!(!clock.running());
     }
 
     #[test]

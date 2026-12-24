@@ -57,12 +57,6 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     use SettingField as F;
     let look = vec![
         F::choice(
-            "shape",
-            t("Tai trên khung"),
-            &[("none", t("Không có")), ("cat", t("Mèo")), ("rabbit", t("Thỏ")), ("bear", t("Gấu"))],
-        ),
-        toggle("shape_eyes", t("Mắt nhìn theo chuột"), false),
-        F::choice(
             "display",
             t("Kiểu đếm"),
             &[("text", t("Chữ số")), ("reel", t("Số cuộn")), ("lcd", "LCD")],
@@ -115,24 +109,17 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     if countdown {
         progress.push(toggle("progress_grow", t("Đầy dần thay vì vơi dần"), false));
     }
-    let pet = vec![
+    // Mỗi lựa chọn có/không ở đây là một ô bật tắt trong mục Add-on.
+    let addons = vec![
+        F::choice("shape", t("Tai mèo"), &[("none", t("Không có")), ("cat", t("Tai mèo"))]),
+        toggle("shape_eyes", t("Mắt nhìn theo chuột"), false),
         F::choice(
             "pet",
-            t("Kiểu"),
-            &[
-                ("none", t("Không có")),
-                ("cat", t("Mèo")),
-                ("girl", t("Cô gái")),
-                ("boy", t("Cậu bé")),
-                ("catgirl", t("Tai mèo")),
-            ],
+            t("Cô gái anime"),
+            &[("none", t("Không có")), ("girl", t("Cô gái anime"))],
         ),
-        slider("pet_size", t("Kích thước"), [0.6, 2., 0.05], 1.),
-        paint(
-            "pet_hair",
-            t("Màu tóc, lông"),
-            ["#E8A15C", "#F2D3A0", "#8A5A44", "#5B5F7A", "#F3A9C4"],
-        ),
+        slider("pet_size", t("Kích thước nhân vật"), [0.6, 2., 0.05], 1.),
+        paint("pet_hair", t("Màu tóc"), ["#E8A15C", "#F2D3A0", "#8A5A44", "#5B5F7A", "#F3A9C4"]),
         paint(
             "pet_outfit",
             t("Màu trang phục"),
@@ -141,7 +128,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     ];
     let mut all = vec![
         SettingGroup::new(t("Giao diện"), look),
-        SettingGroup::new(t("Nhân vật"), pet),
+        SettingGroup::new(t("Add-on"), addons),
         SettingGroup::new(t("Chữ số"), digits),
         SettingGroup::new(t("Tên"), caption),
         SettingGroup::new(t("Tiến trình"), progress),
@@ -161,22 +148,6 @@ pub fn templates(id: &str) -> Vec<Template> {
     let off = Value::from(false);
     let s = |text: &str| Value::from(text);
     let n = |x: f64| Value::from(x);
-    // Khung phẳng như mẫu Giấy, thêm tai: hình khung, nền, chữ số, màu nhấn.
-    let animal = |shape: &str, colors: [&str; 3]| {
-        let [background, digits, accent] = colors;
-        [
-            ("shape", s(shape)),
-            ("window.background", s(background)),
-            ("window.opacity", n(1.)),
-            ("window.radius", n(14.)),
-            ("weight", n(600.)),
-            ("digits", s(digits)),
-            ("caption_color", s(digits)),
-            ("accent", s(accent)),
-            ("progress", on.clone()),
-            ("progress_size", n(3.)),
-        ]
-    };
     let plain = [("window.border", off.clone()), ("window.blur", off.clone())];
     vec![
         Template::new(t("Mặc định"), []),
@@ -224,7 +195,7 @@ pub fn templates(id: &str) -> Vec<Template> {
         ),
         Template::new(
             t("Giấy"),
-            plain.clone().into_iter().chain([
+            plain.into_iter().chain([
                 ("weight", n(600.)),
                 ("digits", s("#2B2622")),
                 ("accent", s("#C4472F")),
@@ -235,18 +206,6 @@ pub fn templates(id: &str) -> Vec<Template> {
                 ("progress", on.clone()),
                 ("progress_size", n(3.)),
             ]),
-        ),
-        Template::new(
-            t("Mèo"),
-            plain.clone().into_iter().chain(animal("cat", ["#F4EFE6", "#2B2622", "#C4472F"])),
-        ),
-        Template::new(
-            t("Thỏ"),
-            plain.clone().into_iter().chain(animal("rabbit", ["#FBE9EC", "#4A2F38", "#D9667F"])),
-        ),
-        Template::new(
-            t("Gấu"),
-            plain.into_iter().chain(animal("bear", ["#E3CDB4", "#3A281C", "#8A5A36"])),
         ),
     ]
 }

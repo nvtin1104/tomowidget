@@ -12,6 +12,8 @@ File chạy nằm ở `target/release/tomowidget.exe`. Đóng cửa sổ quản 
 
 ## Quản lý widget
 
+Góc trên bên phải cửa sổ quản lý có ba nút: thu nhỏ xuống thanh tác vụ, phóng to hoặc khôi phục kích thước, và thu về khay. Bấm đúp vào thanh tiêu đề cũng phóng to hoặc khôi phục. Widget vẫn hiện khi cửa sổ quản lý được thu nhỏ.
+
 Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược hoặc đếm giờ. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
 
 ### Báo thức chung
@@ -29,20 +31,20 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 - **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt. Trang tùy chỉnh có cùng các nút trong khung xem trước.
 - **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, widget chỉ hiện tên; di chuột vào để thấy nút chạy lại, bấm vào tên để tắt và đưa bộ đếm về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
-Trang tùy chỉnh của cả hai có chín **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền, Giấy, Mèo, Thỏ và Gấu. Chọn mẫu thay toàn bộ hình thức, nhưng giữ nhân vật, kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
+Trang tùy chỉnh của cả hai có năm **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền và Giấy. Giữ Ctrl và lăn chuột trên hàng mẫu để cuộn ngang. Chọn mẫu thay toàn bộ hình thức, nhưng giữ add-on, kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
 
-### Khung có tai
+### Add-on
 
-Mẫu Mèo, Thỏ và Gấu, hoặc mục **Tai trên khung**, thêm đôi tai cùng màu nền lên khung phẳng. Bật **Mắt nhìn theo chuột** để có thêm đôi mắt nhỏ, nhắm lại khi tạm dừng và cười khi hết giờ. Phần vẽ nằm trong `src/widget/clock/frame.rs`.
+Nhóm **Add-on** nằm ngay dưới hàng mẫu, mỗi ô bật tắt một phần gắn thêm. Add-on đi cùng mẫu nào cũng được và giữ nguyên khi đổi mẫu.
 
-### Nhân vật
+**Tai mèo** gắn đôi tai liền với khung, theo màu nền, độ mờ, viền, màu nhấn và phần đổ nền của mẫu đang dùng. Bật **Mắt nhìn theo chuột** để có thêm đôi mắt nhỏ, nhắm lại khi tạm dừng và cười khi hết giờ. Phần vẽ nằm trong `src/widget/clock/frame.rs`.
 
-Đếm giờ và đếm ngược có thể có một nhân vật sống trên mép khung: mèo, cô gái, cậu bé hoặc cô gái tai mèo. Nhân vật tách riêng với giao diện: chọn ở nhóm **Nhân vật**, đi cùng mẫu nào cũng được, và chỉnh kích thước, màu tóc (lông) và màu trang phục.
+**Cô gái anime** là nhân vật sống trên mép khung, chỉnh được kích thước, màu tóc và màu trang phục.
 
 - Chưa chạy thì ngồi trên mép khung, đang đếm thì đi qua lại, tạm dừng thì ngủ.
 - Đếm ngược xong, nhân vật nhảy lên gọi bạn. Bấm vào nhân vật để tắt chuông và đưa bộ đếm về thời lượng ban đầu.
 
-Chỗ trống quanh nhân vật cho bấm xuyên xuống cửa sổ bên dưới. Khi có nhân vật, **Làm mờ hậu cảnh** tự tắt vì Windows làm mờ cả cửa sổ. Hình vẽ và chuyển động nằm trong `src/widget/clock/pet.rs`, không dùng tệp ảnh.
+Chỗ trống quanh add-on cho bấm xuyên xuống cửa sổ bên dưới. Khi bật add-on, **Làm mờ hậu cảnh** tự tắt vì Windows làm mờ cả cửa sổ. Hình vẽ và chuyển động nằm trong `src/widget/clock/pet.rs`, không dùng tệp ảnh.
 
 ### Mặt đồng hồ
 

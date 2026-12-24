@@ -1,4 +1,4 @@
-//! Nhân vật đi lại trên mép trên của đếm giờ và đếm ngược.
+//! Cô gái anime đi lại trên mép trên của đếm giờ và đếm ngược.
 //!
 //! [`Pet`] chỉ lo chuyển động, không biết gì về egui. Phần vẽ là hàm của tư thế và thời gian, tính
 //! theo đơn vị riêng: gốc ở chỗ chân chạm mép khung, y âm là lên trên, mặt quay sang phải.
@@ -21,24 +21,8 @@ const HALF: f32 = 15.;
 const HAPPY: f32 = 1.5;
 const SKIN: Color32 = Color32::from_rgb(0xFF, 0xE2, 0xCF);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    Cat,
-    Girl,
-    Boy,
-    CatGirl,
-}
-
-impl Kind {
-    fn read(name: &str) -> Option<Self> {
-        Some(match name {
-            "cat" => Self::Cat,
-            "girl" => Self::Girl,
-            "boy" => Self::Boy,
-            "catgirl" => Self::CatGirl,
-            _ => return None,
-        })
-    }
+fn chosen(v: &Values) -> bool {
+    v.str("pet") == "girl"
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,7 +156,7 @@ impl Pet {
 
 /// Chiều cao của dải, 0 khi không có nhân vật.
 pub fn height(v: &Values, scale: f32) -> f32 {
-    Kind::read(v.str("pet")).map_or(0., |_| HEIGHT * unit(v, scale))
+    if chosen(v) { HEIGHT * unit(v, scale) } else { 0. }
 }
 
 fn unit(v: &Values, scale: f32) -> f32 {
@@ -187,7 +171,9 @@ pub struct Shown {
 
 /// Cho nhân vật sống thêm một khung hình rồi vẽ lên mép trên của `panel`.
 pub fn show(ui: &Ui, v: &Values, panel: Rect, mood: Mood, preview: bool) -> Option<Shown> {
-    let kind = Kind::read(v.str("pet"))?;
+    if !chosen(v) {
+        return None;
+    }
     let k = unit(v, v.f32("scale"));
     // Mỗi cửa sổ có nhân vật riêng.
     let id = Id::unique((ui.ctx().viewport_id(), "pet"));
@@ -200,7 +186,7 @@ pub fn show(ui: &Ui, v: &Values, panel: Rect, mood: Mood, preview: bool) -> Opti
     let feet = pos2(panel.left() + pet.x, panel.top());
     let body = Rect::from_min_max(feet - vec2(HALF, HEIGHT) * k, feet + vec2(HALF * k, 0.));
     let mut shown = Shown { area: body, clicked: false };
-    figure(ui.painter(), feet, k, kind, &pet, &Paint::read(v));
+    figure(ui.painter(), feet, k, &pet, &Paint::read(v));
     let calling = matches!(pet.act, Act::Cheer | Act::Wave) && pet.happy <= 0.;
     if calling {
         let left = body.right() + 3. * k;
@@ -223,11 +209,13 @@ pub fn show(ui: &Ui, v: &Values, panel: Rect, mood: Mood, preview: bool) -> Opti
 
 /// Tư thế tĩnh cho ảnh mẫu.
 pub fn sample(p: &Painter, v: &Values, panel: Rect, scale: f32) {
-    let Some(kind) = Kind::read(v.str("pet")) else { return };
+    if !chosen(v) {
+        return;
+    }
     let mut pet = Pet::new(1, panel.width());
     (pet.act, pet.time) = (Act::Sit, 1.);
     let feet = pos2(panel.left() + panel.width() * 0.3, panel.top());
-    figure(p, feet, unit(v, scale), kind, &pet, &Paint::read(v));
+    figure(p, feet, unit(v, scale), &pet, &Paint::read(v));
 }
 
 /// Bong bóng thoại, mũi nhọn chỉ về bên trái. Trả về khung của nó.
@@ -282,7 +270,7 @@ enum Eyes {
     Happy,
 }
 
-fn figure(p: &Painter, feet: Pos2, k: f32, kind: Kind, pet: &Pet, c: &Paint) {
+fn figure(p: &Painter, feet: Pos2, k: f32, pet: &Pet, c: &Paint) {
     let t = pet.time;
     let hop = if pet.act == Act::Cheer { -4.5 * (t * 6.5).sin().abs() } else { 0. };
     let pen = Pen { p, origin: feet, k, flip: pet.facing }.moved(0., hop);
@@ -292,11 +280,7 @@ fn figure(p: &Painter, feet: Pos2, k: f32, kind: Kind, pet: &Pet, c: &Paint) {
         _ if t % 3.7 < 0.15 => Eyes::Closed,
         _ => Eyes::Open,
     };
-    if kind == Kind::Cat {
-        cat(Pen { k: k * 1.15, ..pen }, pet.act, t, eyes, c);
-    } else {
-        person(pen, kind, pet.act, t, eyes, c);
-    }
+    person(pen, pet.act, t, eyes, c);
     let pen = Pen { p, origin: feet, k, flip: 1. };
     if pet.act == Act::Sleep {
         for i in 0..2 {
@@ -350,39 +334,27 @@ fn face(pen: Pen<'_>, gap: f32, eyes: Eyes, iris: Color32) {
     }
 }
 
-fn person(pen: Pen<'_>, kind: Kind, act: Act, t: f32, eyes: Eyes, c: &Paint) {
+fn person(pen: Pen<'_>, act: Act, t: f32, eyes: Eyes, c: &Paint) {
     let sitting = matches!(act, Act::Sit | Act::Sleep);
     let stride = if act == Act::Walk { (t * 9.).sin() } else { 0. };
     let breath = if act == Act::Walk { -stride.abs() } else { 0.4 * (t * 2.2).sin() };
     let pen = pen.moved(0., if sitting { 9. } else { 0. });
     let shade = darker(c.hair, 0.22);
-    let boy = kind == Kind::Boy;
-
-    if kind == Kind::CatGirl {
-        let w = 2. * (t * 2.6).sin();
-        let tail = [(-3., -9.), (-8., -7.5), (-12., -10. + w * 0.4), (-13. + w * 0.5, -16. + w)];
-        pen.rope(&tail, 2.2, c.hair);
-    }
     let top = pen.moved(0., breath);
     // Đầu gật gù khi ngủ.
     let nod = if act == Act::Sleep { 1.6 + 0.8 * (t * 1.7).sin() } else { 0. };
     let head = top.moved(nod * 0.7, -27. + nod);
-    if kind == Kind::Girl {
-        let sway = stride * 0.8;
-        head.poly(
-            &[
-                (-11., 0.),
-                (11., 0.),
-                (11.5 - sway, 14.),
-                (8. - sway, 18.),
-                (-8. - sway, 18.),
-                (-11.5 - sway, 14.),
-            ],
-            shade,
-        );
-    }
+    let sway = stride * 0.8;
+    let back = [
+        (-11., 0.),
+        (11., 0.),
+        (11.5 - sway, 14.),
+        (8. - sway, 18.),
+        (-8. - sway, 18.),
+        (-11.5 - sway, 14.),
+    ];
+    head.poly(&back, shade);
 
-    let cloth = if boy { Color32::from_rgb(0x44, 0x4C, 0x66) } else { SKIN };
     let shoe = darker(c.outfit, 0.45);
     for side in [-1., 1.] {
         let x = side * 2.7;
@@ -393,7 +365,7 @@ fn person(pen: Pen<'_>, kind: Kind, act: Act, t: f32, eyes: Eyes, c: &Paint) {
         } else {
             (x + side * stride * 3.4, -1.4 - (side * stride).max(0.) * 1.2)
         };
-        pen.rope(&[(x, -8.5), foot], 2.4, cloth);
+        pen.rope(&[(x, -8.5), foot], 2.4, SKIN);
         pen.blob((foot.0 + 0.7, foot.1 + 0.2), (2.4, 1.5), shoe);
     }
 
@@ -415,41 +387,11 @@ fn person(pen: Pen<'_>, kind: Kind, act: Act, t: f32, eyes: Eyes, c: &Paint) {
         top.blob(hands[i], (1.7, 1.7), SKIN);
     };
     arm(0);
-    if boy {
-        top.poly(&[(-3.8, -18.), (3.8, -18.), (5., -7.), (-5., -7.)], c.outfit);
-        top.line(&[(0., -16.), (0., -8.)], 0.7, darker(c.outfit, 0.35));
-    } else {
-        top.poly(&[(-3.2, -18.), (3.2, -18.), (7., -6.5), (-7., -6.5)], c.outfit);
-        top.line(&[(-5.6, -8.6), (5.6, -8.6)], 0.9, lighter(c.outfit, 0.6));
-    }
+    top.poly(&[(-3.2, -18.), (3.2, -18.), (7., -6.5), (-7., -6.5)], c.outfit);
+    top.line(&[(-5.6, -8.6), (5.6, -8.6)], 0.9, lighter(c.outfit, 0.6));
     arm(1);
 
-    // Tóc sau, tai và đỉnh tóc nằm dưới mặt.
-    if boy {
-        for (x, y, tip) in [
-            (-8., -5., (-14., -9.)),
-            (-5., -9., (-8., -15.5)),
-            (0., -10., (1., -17.)),
-            (5., -9., (9., -14.5)),
-            (8., -4., (13.5, -7.)),
-        ] {
-            // Đáy của chỏm vuông góc với hướng chĩa ra.
-            let d = vec2(tip.0 - x, tip.1 - y).normalized() * 4.;
-            head.poly(&[(x - d.y, y + d.x), (x + d.y, y - d.x), tip], c.hair);
-        }
-    }
-    if kind == Kind::CatGirl {
-        for side in [-1., 1.] {
-            let twitch = if t % 5.3 < 0.2 { side * 0.8 } else { 0. };
-            let tip = side * 9. + twitch;
-            head.poly(&[(side * 2.5, -10.), (side * 10.8, -5.), (tip, -17.)], c.hair);
-            head.fill(
-                [(side * 4.8, -10.), (side * 9.3, -7.), (tip * 0.95, -14.5)],
-                PINK,
-                Stroke::NONE,
-            );
-        }
-    }
+    // Tóc nằm dưới mặt.
     head.blob((0., -0.5), (11.6, 11.), c.hair);
     head.blob((0.6, 1.8), (9.7, 8.3), SKIN);
 
@@ -470,139 +412,29 @@ fn person(pen: Pen<'_>, kind: Kind, act: Act, t: f32, eyes: Eyes, c: &Paint) {
 
     // Tóc mai, đầu trên giấu dưới tóc mái.
     for side in [-1., 1.] {
-        match kind {
-            Kind::Girl => {
-                let lock = [(side * 9.6, -4.), (side * 10.9, 5.), (side * 10., 12.)];
-                head.rope(&lock, 2., c.hair);
-            }
-            Kind::CatGirl => {
-                let lock = [(side * 9.6, -4.), (side * 10.7, 2.), (side * 9.6, 7.)];
-                head.rope(&lock, 2.4, c.hair);
-            }
-            _ => {}
-        }
+        let lock = [(side * 9.6, -4.), (side * 10.9, 5.), (side * 10., 12.)];
+        head.rope(&lock, 2., c.hair);
     }
 
     // Tóc mái: chỏm tròn rồi các lọn nhọn rủ xuống.
     let none = Stroke::NONE;
-    let locks: &[[(f32, f32); 3]] = if boy {
-        &[
-            [(-10.8, -4.), (-4., -5.), (-8.5, 2.5)],
-            [(-6., -5.), (1.5, -5.), (-1.5, 0.5)],
-            [(0., -5.), (7., -5.), (5.5, 0.)],
-            [(5., -5.), (10.9, -4.), (9.8, 2.5)],
-        ]
-    } else {
-        &[
-            [(-11., -4.), (-5., -5.), (-9.2, 3.5)],
-            [(-7., -5.), (0., -5.), (-4.5, -0.8)],
-            [(-2., -5.), (6., -5.), (2.4, -1.)],
-            [(4., -5.), (11., -4.), (10., 3.5)],
-        ]
-    };
-    for lock in locks {
+    let locks = [
+        [(-11., -4.), (-5., -5.), (-9.2, 3.5)],
+        [(-7., -5.), (0., -5.), (-4.5, -0.8)],
+        [(-2., -5.), (6., -5.), (2.4, -1.)],
+        [(4., -5.), (11., -4.), (10., 3.5)],
+    ];
+    for lock in &locks {
         head.poly(lock, c.hair);
     }
     head.arc((0., -0.5), (11.2, 10.6), [PI + 0.3, TAU - 0.3], c.hair, none);
     head.line(&[(-5.5, -7.), (-2., -8.3), (2., -8.3)], 1., lighter(c.hair, 0.45));
-    match kind {
-        Kind::Girl => {
-            for side in [-1., 1.] {
-                head.poly(
-                    &[(-7., -9.), (-7. + side * 5.2, -12.4), (-7. + side * 5.2, -5.8)],
-                    c.outfit,
-                );
-            }
-            head.blob((-7., -9.), (1.5, 1.5), lighter(c.outfit, 0.4));
-        }
-        Kind::CatGirl => {
-            top.blob((0.8, -16.6), (1.5, 1.5), Color32::from_rgb(0xFF, 0xCF, 0x4A));
-        }
-        _ => {}
-    }
-}
-
-fn cat(pen: Pen<'_>, act: Act, t: f32, eyes: Eyes, c: &Paint) {
-    let belly = lighter(c.hair, 0.55);
-    let stripe = darker(c.hair, 0.3);
-    let slow = (t * 2.4).sin();
-    match act {
-        Act::Walk => {
-            let s = (t * 9.).sin();
-            let up = pen.moved(0., -0.6 * s.abs());
-            up.rope(&[(-9., -10.), (-13., -12.), (-14.5, -17.), (-12.5 + slow, -22.)], 2.4, c.hair);
-            for (x, phase) in [(-6., -1.), (4.5, 1.)] {
-                pen.rope(&[(x, -7.), (x - 3. * s * phase, -1.5)], 2.6, stripe);
-            }
-            up.blob((-1.5, -9.5), (9.5, 5.6), c.hair);
-            for x in [-5., -1.5] {
-                up.line(&[(x, -14.2), (x - 0.4, -11.)], 1., stripe);
-            }
-            for (x, phase) in [(-7.5, 1.), (3., -1.)] {
-                pen.rope(&[(x, -7.), (x - 3. * s * phase, -1.5)], 2.6, c.hair);
-            }
-            cat_head(up.moved(7., -15.), 1.5, eyes, false, t, c);
-        }
-        Act::Sleep => {
-            let breath = 0.4 * (t * 1.7).sin();
-            pen.blob((0., -6.2 - breath * 0.5), (12.5, 6.4 + breath * 0.5), c.hair);
-            for x in [-4., 0., 4.] {
-                pen.line(&[(x - 3., -11.6), (x - 3.6, -8.6)], 1., stripe);
-            }
-            cat_head(pen.moved(5.5, -7.6), 0., eyes, false, t, c);
-            pen.rope(&[(-11., -4.), (-8., -1.4), (-2., -1.2), (4., -1.4)], 2.4, c.hair);
-        }
-        _ => {
-            // Ngồi nhìn thẳng, đuôi thả xuống mép khung.
-            let tail =
-                [(-6., -2.5), (-10.5, -1.5), (-12.5, 2. + slow * 0.6), (-11. + 1.5 * slow, 6.)];
-            pen.rope(&tail, 2.4, c.hair);
-            pen.blob((0., -8.), (7.6, 8.2), c.hair);
-            pen.dot((0.6, -7.), (4., 5.6), belly);
-            let raised = match act {
-                Act::Cheer => Some(1.5 * (t * 13.).sin()),
-                Act::Wave => Some(1.5 * (t * 4.).sin()),
-                _ => None,
-            };
-            pen.rope(&[(-2.8, -6.), (-2.8, -1.4)], 2.8, c.hair);
-            if raised.is_none() {
-                pen.rope(&[(2.8, -6.), (2.8, -1.4)], 2.8, c.hair);
-            }
-            let look = if act == Act::Sit { 1. + 0.5 * slow } else { 0.4 };
-            let talk = raised.is_some();
-            cat_head(pen.moved(0., -20. + 0.3 * slow), look, eyes, talk, t, c);
-            if let Some(w) = raised {
-                pen.rope(&[(5., -9.), (10., -13.), (11. + w, -20.)], 2.8, c.hair);
-                pen.dot((11. + w, -20.3), (1., 1.), PINK);
-            }
-        }
-    }
-}
-
-fn cat_head(pen: Pen<'_>, look: f32, eyes: Eyes, talk: bool, t: f32, c: &Paint) {
-    let twitch = if t % 4.9 < 0.2 { 0.8 } else { 0. };
+    // Nơ cài tóc.
     for side in [-1., 1.] {
-        let tip = side * 7.4 + twitch;
-        pen.poly(&[(side * 1.6, -5.5), (side * 8.4, -2.), (tip, -12.)], c.hair);
-        pen.fill([(side * 3.5, -5.8), (side * 7.4, -3.8), (tip * 0.95, -9.8)], PINK, Stroke::NONE);
+        let x = -7. + side * 5.2;
+        head.poly(&[(-7., -9.), (x, -12.4), (x, -5.8)], c.outfit);
     }
-    // Vòng cổ lộ ra dưới cằm.
-    pen.blob((0., 6.4), (5., 1.9), c.outfit);
-    pen.blob((0., 0.), (9., 7.4), c.hair);
-    for x in [-2.2, 0., 2.2] {
-        pen.line(&[(x, -6.4), (x * 0.9, -4.)], 0.9, darker(c.hair, 0.3));
-    }
-    let face_pen = pen.moved(look, 0.);
-    face_pen.dot((0., 3.4), (3.6, 2.6), lighter(c.hair, 0.55));
-    face(face_pen, 4.1, eyes, Color32::from_rgb(0x7B, 0xB8, 0x6A));
-    face_pen.dot((0., 2.3), (0.9, 0.6), PINK);
-    if talk {
-        let red = Color32::from_rgb(0xC9, 0x4F, 0x5C);
-        face_pen.arc((0., 3.3), (1.5, 2.), [0., PI], red, Stroke::NONE);
-    } else {
-        face_pen.line(&[(-1.8, 3.6), (-0.9, 4.2), (0., 3.4), (0.9, 4.2), (1.8, 3.6)], 0.5, DARK);
-    }
-    pen.blob((1.2, 7.7), (1.3, 1.3), Color32::from_rgb(0xFF, 0xCF, 0x4A));
+    head.blob((-7., -9.), (1.5, 1.5), lighter(c.outfit, 0.4));
 }
 
 #[cfg(test)]
@@ -610,7 +442,6 @@ mod tests {
     use super::*;
     use eframe::egui::Context;
 
-    const KINDS: [Kind; 4] = [Kind::Cat, Kind::Girl, Kind::Boy, Kind::CatGirl];
     const ACTS: [Act; 6] = [Act::Walk, Act::Stand, Act::Sit, Act::Sleep, Act::Cheer, Act::Wave];
 
     #[test]
@@ -659,22 +490,20 @@ mod tests {
         let ctx = Context::default();
         theme::install(&ctx);
         let paint = Paint { hair: SKIN, outfit: PINK };
-        for kind in KINDS {
-            for act in ACTS {
-                for step in 0..60 {
-                    let mut pet = Pet::new(1, 100.);
-                    (pet.act, pet.time) = (act, step as f32 * 0.09);
-                    let mut out = ctx.run_ui(Default::default(), |ui| {
-                        figure(ui.painter(), pos2(100., 100.), 1., kind, &pet, &paint);
-                    });
-                    out.textures_delta.clear();
-                    let area = out
-                        .shapes
-                        .iter()
-                        .fold(Rect::NOTHING, |all, s| all.union(s.shape.visual_bounding_rect()));
-                    assert!(area.top() >= 100. - HEIGHT, "{kind:?} {act:?} {area}");
-                    assert!(area.bottom() < 112., "{kind:?} {act:?} {area}");
-                }
+        for act in ACTS {
+            for step in 0..60 {
+                let mut pet = Pet::new(1, 100.);
+                (pet.act, pet.time) = (act, step as f32 * 0.09);
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    figure(ui.painter(), pos2(100., 100.), 1., &pet, &paint);
+                });
+                out.textures_delta.clear();
+                let area = out
+                    .shapes
+                    .iter()
+                    .fold(Rect::NOTHING, |all, s| all.union(s.shape.visual_bounding_rect()));
+                assert!(area.top() >= 100. - HEIGHT, "{act:?} {area}");
+                assert!(area.bottom() < 112., "{act:?} {area}");
             }
         }
     }
