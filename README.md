@@ -16,7 +16,7 @@ Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động**
 
 ### Báo thức chung
 
-Báo thức hoạt động khi TomoWidget đang chạy, kể cả khi đã ẩn hoặc xóa tất cả đồng hồ. Tất cả đồng hồ dùng chung lịch. Khi đến giờ, ứng dụng lặp âm báo của báo thức đó trong tối đa 5 phút và hiển thị nút tắt hoặc báo lại trên các đồng hồ đang hiện. Khi không có đồng hồ, ứng dụng không tự mở cửa sổ. Có thể quản lý lịch và âm báo trong tab **Báo thức** ngay cả khi danh sách trống. Tắt **Bật báo thức** trong **Cài đặt** thì tab và nút chuông được ẩn, lịch vẫn giữ nhưng không reo; các lần đã qua trong lúc tắt sẽ không báo bù.
+Báo thức hoạt động khi TomoWidget đang chạy, kể cả khi đã ẩn hoặc xóa tất cả đồng hồ. Tất cả đồng hồ dùng chung lịch. Khi đến giờ, ứng dụng lặp âm báo của báo thức đó trong tối đa 5 phút và hiển thị nút tắt và báo lại ngay trong dòng báo thức của các đồng hồ đang hiện, không làm đồng hồ đổi kích thước. Khi không có đồng hồ, ứng dụng không tự mở cửa sổ. Có thể quản lý lịch và âm báo trong tab **Báo thức** ngay cả khi danh sách trống. Tắt **Bật báo thức** trong **Cài đặt** thì tab và nút chuông được ẩn, lịch vẫn giữ nhưng không reo; các lần đã qua trong lúc tắt sẽ không báo bù.
 
 Bấm nút **+** để tạo báo thức, bấm vào một thẻ để sửa hoặc xóa. Chọn giờ bằng bánh xe: kéo, cuộn chuột, bấm vào số, dùng phím mũi tên hoặc gõ số. Bỏ trống các thứ để báo một lần. Lưu một báo thức đang tắt sẽ bật lại nó. Nút chuông dưới mặt đồng hồ mở cùng giao diện này ngay trên widget; bấm lần nữa hoặc nhấn Esc để thu gọn.
 
@@ -27,7 +27,7 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 Đếm giờ và đếm ngược là hai loại widget riêng, mỗi loại thêm từ trang **Thêm widget**.
 
 - **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt. Trang tùy chỉnh có cùng các nút trong khung xem trước.
-- **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, chọn **Chạy lại** hoặc **Tắt**; tắt thì bộ đếm trở về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
+- **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, widget chỉ hiện tên; di chuột vào để thấy nút chạy lại, bấm vào tên để tắt và đưa bộ đếm về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
 ### Mặt đồng hồ
 

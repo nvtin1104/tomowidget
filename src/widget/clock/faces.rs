@@ -129,7 +129,11 @@ pub fn measure(p: &Painter, look: &Look<'_>, t: DateTime) -> Vec2 {
     if look.face == "analog" {
         Vec2::splat(DIAL_RADIUS * 2.0 * look.scale)
     } else {
-        paint_digital(p, look, t, TIME_SIZE * look.scale, None)
+        // 10 giờ sáng và tối: đủ hai chữ số, đủ cả hai nhãn buổi.
+        let at = |hour| t.date().at(hour, 0, 0, 0);
+        let [am, pm] =
+            [10, 22].map(|h| paint_digital(p, look, at(h), TIME_SIZE * look.scale, None));
+        am.max(pm)
     }
 }
 
@@ -228,6 +232,18 @@ pub fn foot_width(p: &Painter, label: &str, value: &str, font: &FontId) -> f32 {
     p.layout_no_wrap(label.into(), font.clone(), MUTED).size().x
         + p.layout_no_wrap(value.into(), theme::semibold(size), MUTED).size().x
         + size * 0.45
+}
+
+/// Bề rộng của ngày dài nhất trong năm: mọi thứ của mọi tháng, với ngày hai chữ số.
+pub fn date_width(p: &Painter, format: &str, t: DateTime, font: &FontId) -> f32 {
+    let mut widest = 0_f32;
+    for month in 1..=12 {
+        for day in 20..=26 {
+            let date = jiff::civil::date(t.year(), month, day).at(0, 0, 0, 0);
+            widest = widest.max(foot_width(p, &crate::i18n::date(format, date), "", font));
+        }
+    }
+    widest
 }
 
 /// Vạch thời gian còn lại ở mép dưới.

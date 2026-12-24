@@ -1,8 +1,10 @@
 //! Lớp nút phủ lên chữ số khi di chuột, và các hiệu ứng dùng chung cho đếm giờ và đếm ngược.
 
 use crate::i18n::t as tr;
-use crate::theme::{self, Icon};
-use eframe::egui::{Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
+use crate::theme::{self, Icon, MUTED};
+use eframe::egui::{
+    Color32, Id, Pos2, Rect, Response, Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
 use std::f32::consts::TAU;
 
 const FADE: f32 = 0.18;
@@ -121,6 +123,59 @@ pub fn overlay(
     out
 }
 
+/// Màn hết giờ: nhãn là chính, bấm vào nhãn để tắt. Di chuột thì nhãn nhường chỗ cho nút chạy lại.
+/// Đích cố định không chạy lại được nên nút đó là nút tắt.
+pub fn finished(
+    ui: &mut Ui,
+    area: Rect,
+    scale: f32,
+    t: f32,
+    fixed: bool,
+    name: String,
+    accent: Color32,
+) -> Option<Press> {
+    let mut out = None;
+    let radius = 17. * scale;
+    let mut text = area.shrink2(vec2(14. * scale, 0.));
+    text.max.x -= t * (radius * 2. + 8. * scale);
+
+    let p = ui.painter().clone();
+    let small = theme::semibold(11. * scale);
+    let title = super::truncated(&p, tr("Đã hết giờ").to_owned(), small, MUTED, text.width());
+    let name = super::truncated(&p, name, theme::semibold(16. * scale), accent, text.width());
+    let block = vec2(title.size().x.max(name.size().x), title.size().y + name.size().y);
+    let block = Rect::from_center_size(text.center(), block);
+    let r = ui
+        .interact(block, key(ui, "finished-label"), Sense::click())
+        .on_hover_cursor(theme::HAND)
+        .on_hover_text(tr("Tắt"));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("Tắt")));
+    if r.clicked() {
+        out = Some(Press::Reset);
+    }
+    let left = |width: f32| block.center().x - width / 2.;
+    let split = block.top() + title.size().y;
+    p.galley(pos2(left(title.size().x), block.top()), title, MUTED);
+    p.galley(pos2(left(name.size().x), split), name, accent);
+
+    if t > 0. {
+        let (label, kind, press) = if fixed {
+            (tr("Tắt"), Icon::Stop, Press::Reset)
+        } else {
+            (tr("Chạy lại"), Icon::Reset, Press::Toggle)
+        };
+        let at = pos2(area.right() - 14. * scale - radius, area.center().y);
+        let r = button(ui, key(ui, "finished"), at, radius, t, Some(accent), label);
+        if r.clicked() {
+            out = Some(press);
+        }
+        icon(ui, &r, t, |ui, c, size| {
+            theme::draw_icon(ui.painter(), c, radius * 0.44 * size, kind, theme::contrast(accent));
+        });
+    }
+    out
+}
+
 /// Độ phóng theo di chuột và nhấn.
 fn press_scale(ui: &Ui, r: &Response) -> f32 {
     let hover = ui.ctx().animate_bool_with_time(r.id.with("hover"), r.hovered(), 0.12);
@@ -151,7 +206,6 @@ fn button(
     fill: Option<Color32>,
     name: &str,
 ) -> Response {
-    use eframe::egui::{Role, WidgetInfo};
     let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.));
     let r = ui.interact(rect, id, Sense::click()).on_hover_cursor(theme::HAND);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));

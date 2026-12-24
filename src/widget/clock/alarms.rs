@@ -489,6 +489,10 @@ pub fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
     ui.data_mut(|data| data.insert_temp(r.id, offset));
 
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    // Ô đang nhận phím được báo bằng số đậm dần lên. Bộ nhớ hiệu ứng dùng chung cho mọi cửa sổ.
+    let id = r.id.with(("focus", ui.ctx().viewport_id()));
+    let focus = ui.ctx().animate_bool_with_time(id, r.has_focus(), 0.2);
+    let focus = focus * focus * (3. - 2. * focus);
     let reach = (rect.height() / WHEEL_ROW / 2.).ceil() as i32 + 1;
     for k in -reach - 2..=reach + 2 {
         let distance = k as f32 + offset;
@@ -500,13 +504,8 @@ pub fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
         let near = distance.abs() < 0.5;
         let fade = 1. - distance.abs() / (rect.height() / WHEEL_ROW / 2. + 0.4);
         let color = if near { TEXT } else { TEXT.gamma_multiply(fade.clamp(0.08, 1.) * 0.7) };
-        let font = theme::digits("segoe", if near { 30. } else { 21. });
-        theme::text(&p, at, Align2::CENTER_CENTER, &format!("{n:02}"), font, color);
-    }
-    if r.has_focus() {
-        let band = Rect::from_center_size(rect.center(), vec2(rect.width() - 6., WHEEL_ROW - 6.));
-        let line = Stroke::new(1., theme::white(90));
-        ui.painter().rect_stroke(band, 8., line, StrokeKind::Inside);
+        let (size, strong) = if near { (30., focus) } else { (21., 0.) };
+        theme::digits_weighted(&p, at, &format!("{n:02}"), size, strong, color);
     }
 }
 
@@ -743,6 +742,28 @@ mod tests {
     use super::*;
     use eframe::egui::{Context, PointerButton, Pos2, RawInput};
 
+    #[test]
+    fn focused_digits_grow_bolder_step_by_step() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for strong in [0., 0.5, 1.] {
+                theme::digits_weighted(ui.painter(), pos2(50., 50.), "05", 30., strong, TEXT);
+            }
+        });
+        out.textures_delta.clear();
+        let widths: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.size().x),
+                _ => None,
+            })
+            .collect();
+        assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+        // Còn chỗ cho chữ "giờ", "phút" nằm cách tâm 22.
+        assert!(widths[2] < 44., "{widths:?}");
+    }
     #[test]
     fn wheel_accepts_clicks_drags_arrows_and_typed_digits() {
         let ctx = Context::default();

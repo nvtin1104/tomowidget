@@ -113,7 +113,6 @@ pub const TABLE: &[[&str; 6]] = &[
     ["giây", "s", "s", "秒", "초", "秒"],
     ["Đến giờ · {}", "Time’s up · {}", "Es la hora · {}", "时间到 · {}", "시간이 됐습니다 · {}", "時間です · {}"],
     ["Báo lại · {}", "Snoozed · {}", "Pospuesta · {}", "稍后提醒 · {}", "다시 알림 · {}", "スヌーズ中 · {}"],
-    ["Đã lỡ báo thức", "Missed alarm", "Alarma perdida", "错过的闹钟", "놓친 알람", "アラームの不在通知"],
     ["Thêm báo thức", "Add alarm", "Añadir alarma", "添加闹钟", "알람 추가", "アラームを追加"],
     ["Báo thức đã tắt", "Alarms off", "Alarmas desactivadas", "闹钟已关闭", "알람 꺼짐", "アラームはオフ"],
     ["Đóng báo thức", "Close alarms", "Cerrar alarmas", "关闭闹钟面板", "알람 닫기", "アラームを閉じる"],

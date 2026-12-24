@@ -43,12 +43,24 @@ pub fn card() -> egui::Frame {
     egui::Frame::NONE.fill(CARD).stroke(hairline()).corner_radius(RADIUS).inner_margin(12.0)
 }
 
+const SEGOE_WEIGHT: f32 = 330.;
+
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
 
 pub fn body(size: f32) -> FontId {
     FontId::proportional(size)
+}
+
+/// Chữ số "segoe" căn giữa tại `at`, `strong` từ 0 (nét mảnh) đến 1 (đậm).
+pub fn digits_weighted(p: &Painter, at: Pos2, s: &str, size: f32, strong: f32, c: Color32) {
+    // Chia thành ít nấc để không phải dựng hình chữ mới ở mọi khung hình.
+    let weight = SEGOE_WEIGHT + (strong.clamp(0., 1.) * 14.).round() * 25.;
+    let mut format = egui::TextFormat::simple(digits("segoe", size), c);
+    format.coords.push(b"wght", weight);
+    let galley = p.layout_job(egui::text::LayoutJob::single_section(s.to_owned(), format));
+    p.galley(at - galley.size() / 2., galley, c);
 }
 
 /// Họ font chữ số chọn được: (giá trị lưu, nhãn).
@@ -164,7 +176,7 @@ fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
     add(FontFamily::Proportional, "segoeui.ttf", &[]);
     add(named("semibold"), "seguisb.ttf", &[]);
     add(named("bahnschrift"), "bahnschrift.ttf", &[(b"wght", 340.0)]);
-    add(named("segoe"), "SegUIVar.ttf", &[(b"wght", 330.0), (b"opsz", 36.0)]);
+    add(named("segoe"), "SegUIVar.ttf", &[(b"wght", SEGOE_WEIGHT), (b"opsz", 36.0)]);
     add(named("mono"), "CascadiaMono.ttf", &[(b"wght", 300.0)]);
     defs
 }
@@ -340,6 +352,8 @@ pub enum Icon {
     Next,
     Back,
     Trash,
+    Check,
+    Snooze,
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
@@ -442,6 +456,8 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
         }
         Icon::Next => line(&[(-0.4, -0.85), (0.45, 0.0), (-0.4, 0.85)]),
         Icon::Back => line(&[(0.4, -0.85), (-0.45, 0.0), (0.4, 0.85)]),
+        Icon::Check => line(&[(-0.8, 0.05), (-0.25, 0.6), (0.8, -0.55)]),
+        Icon::Snooze => line(&[(-0.6, -0.7), (0.6, -0.7), (-0.6, 0.7), (0.6, 0.7)]),
         Icon::Trash => {
             line(&[(-0.8, -0.6), (0.8, -0.6)]);
             line(&[(-0.3, -0.6), (-0.3, -0.95), (0.3, -0.95), (0.3, -0.6)]);

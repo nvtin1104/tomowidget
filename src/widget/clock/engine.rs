@@ -190,9 +190,12 @@ impl Countdown {
             Phase::Paused(since) => millis_between(since, self.target).max(0),
         }
     }
+    /// Cả thời lượng, không đổi trong suốt một lượt đếm.
+    pub fn total(&self) -> i64 {
+        millis_between(self.start, self.target).max(0)
+    }
     pub fn fraction(&self, now: Now) -> f32 {
-        (self.left(now) as f32 / millis_between(self.start, self.target).max(1) as f32)
-            .clamp(0., 1.)
+        (self.left(now) as f32 / self.total().max(1) as f32).clamp(0., 1.)
     }
 }
 fn read_countdowns<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Countdown>, D::Error> {
