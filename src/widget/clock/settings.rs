@@ -57,6 +57,16 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     use SettingField as F;
     let look = vec![
         F::choice(
+            "shape",
+            t("Hình khung"),
+            &[
+                ("none", t("Khung thường")),
+                ("cat", t("Mèo")),
+                ("rabbit", t("Thỏ")),
+                ("bear", t("Gấu")),
+            ],
+        ),
+        F::choice(
             "display",
             t("Kiểu đếm"),
             &[("text", t("Chữ số")), ("reel", t("Số cuộn")), ("lcd", "LCD")],
@@ -155,17 +165,15 @@ pub fn templates(id: &str) -> Vec<Template> {
     let off = Value::from(false);
     let s = |text: &str| Value::from(text);
     let n = |x: f64| Value::from(x);
-    // Nhân vật, màu tóc, màu trang phục, nền, chữ số, màu nhấn.
-    let pet = |name: &str, colors: [&str; 5]| {
-        let [hair, outfit, background, digits, accent] = colors;
+    // Hình khung, nền, chữ số cùng nét vẽ, màu nhấn cùng tròng mắt.
+    let animal = |shape: &str, colors: [&str; 3]| {
+        let [background, digits, accent] = colors;
         [
-            ("pet", s(name)),
-            ("pet_hair", s(hair)),
-            ("pet_outfit", s(outfit)),
+            ("shape", s(shape)),
             ("window.background", s(background)),
             ("window.opacity", n(1.)),
-            ("window.radius", n(16.)),
-            ("weight", n(600.)),
+            ("window.radius", n(30.)),
+            ("weight", n(620.)),
             ("digits", s(digits)),
             ("caption_color", s(digits)),
             ("accent", s(accent)),
@@ -234,30 +242,15 @@ pub fn templates(id: &str) -> Vec<Template> {
         ),
         Template::new(
             t("Mèo"),
-            plain
-                .clone()
-                .into_iter()
-                .chain(pet("cat", ["#E8A15C", "#EF6F7F", "#FFF3E0", "#5A4034", "#E58A3C"])),
+            plain.clone().into_iter().chain(animal("cat", ["#F6B26B", "#4A2F27", "#5FA052"])),
         ),
         Template::new(
-            t("Cô gái"),
-            plain
-                .clone()
-                .into_iter()
-                .chain(pet("girl", ["#8A5A44", "#EF6F7F", "#FFE4EA", "#7A3B4E", "#EF6F7F"])),
+            t("Thỏ"),
+            plain.clone().into_iter().chain(animal("rabbit", ["#FFF4F6", "#6B3F4E", "#E0607E"])),
         ),
         Template::new(
-            t("Cậu bé"),
-            plain
-                .clone()
-                .into_iter()
-                .chain(pet("boy", ["#5B5F7A", "#6C8EF2", "#E1ECFF", "#2F4470", "#6C8EF2"])),
-        ),
-        Template::new(
-            t("Tai mèo"),
-            plain
-                .into_iter()
-                .chain(pet("catgirl", ["#F3A9C4", "#9B7BE0", "#2C2540", "#F1E9FF", "#C3A6FF"])),
+            t("Gấu"),
+            plain.into_iter().chain(animal("bear", ["#B98A66", "#38241B", "#F4D9A8"])),
         ),
     ]
 }

@@ -6,7 +6,7 @@
 pub mod clock;
 
 use crate::i18n::t;
-use eframe::egui::{Color32, Rect, Ui, Vec2};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Ui, Vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -78,8 +78,20 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 7] =
-    ["window.lock", "scale", "precision", "caption", "show_target", "tone", "volume"];
+const KEPT_BY_TEMPLATES: [&str; 11] = [
+    "window.lock",
+    "scale",
+    "precision",
+    "caption",
+    "show_target",
+    "tone",
+    "volume",
+    // Nhân vật chọn riêng, đi cùng giao diện nào cũng được.
+    "pet",
+    "pet_size",
+    "pet_hair",
+    "pet_outfit",
+];
 
 impl Template {
     pub fn new<'a>(name: &str, values: impl IntoIterator<Item = (&'a str, Value)>) -> Self {
@@ -233,7 +245,9 @@ pub struct Cx<'a> {
     /// Bản xem trước trong app quản lý: chỉ vẽ, không nhận thao tác.
     pub preview: bool,
     /// Phần nhận chuột trong khoảng [`Widget::headroom`]; chỗ còn lại cho bấm xuyên qua.
-    pub hit: Option<Rect>,
+    pub hit: Vec<Rect>,
+    /// Con trỏ chuột theo tọa độ của `ui`, kể cả khi ở ngoài cửa sổ.
+    pub pointer: Option<Pos2>,
     pub actions: Vec<Action>,
 }
 
@@ -270,6 +284,10 @@ pub trait Widget: Send + Sync {
     /// Cỡ tự nhiên ở tỉ lệ 1, để bản xem trước thu vừa khung. `None` thì app tự ước lượng.
     fn natural_size(&self, _ui: &Ui, _values: &Values) -> Option<Vec2> {
         None
+    }
+    /// Tự vẽ nền khung. Trả về `false` thì app vẽ nền kính thường.
+    fn backdrop(&self, _p: &Painter, _panel: Rect, _values: &Values) -> bool {
+        false
     }
     /// Dải trong suốt phía trên khung mà widget được vẽ vào.
     fn headroom(&self, _values: &Values) -> f32 {

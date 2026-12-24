@@ -390,7 +390,14 @@ fn add(shared: &Shared, ui: &Ui, state: &mut State, id: &str, label: &str) {
 }
 
 fn alarms(shared: &Shared, ui: &mut Ui, w: &dyn Widget, values: &Values) {
-    let mut cx = Cx { values, editing: false, preview: false, hit: None, actions: Vec::new() };
+    let mut cx = Cx {
+        values,
+        editing: false,
+        preview: false,
+        hit: Vec::new(),
+        pointer: None,
+        actions: Vec::new(),
+    };
     if shared.instance(w, "").controls(ui, &mut cx) {
         shared.edit(ui.ctx(), "clock", |_| {});
     }
@@ -486,7 +493,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 values: &values,
                 editing: false,
                 preview: false,
-                hit: None,
+                hit: Vec::new(),
+                pointer: None,
                 actions: Vec::new(),
             };
             if instance.controls(ui, &mut cx) {
@@ -494,7 +502,12 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             }
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
-        for group in std::iter::once(window_settings()).chain(w.display_settings(&values)) {
+        // Nhân vật là phần riêng, đứng ngay sau mẫu giao diện.
+        let (pet, own): (Vec<_>, Vec<_>) = w
+            .display_settings(&values)
+            .into_iter()
+            .partition(|g| g.fields.iter().any(|f| f.key == "pet"));
+        for group in pet.into_iter().chain([window_settings()]).chain(own) {
             if m.id == "clock" && group.fields.iter().any(|f| f.key == "tone") {
                 continue;
             }
@@ -526,9 +539,9 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     });
 }
 
-/// Dải trong suốt của nhân vật cũng không làm mờ được.
-fn has_pet(v: &Values) -> bool {
-    !matches!(v.str("pet"), "" | "none")
+/// Đang chọn nhân vật hoặc hình khung. Dải trong suốt của chúng không làm mờ được.
+fn chosen(v: &Values, key: &str) -> bool {
+    !matches!(v.str(key), "" | "none")
 }
 
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
@@ -536,10 +549,13 @@ fn relevant(key: &str, v: &Values) -> bool {
     match key {
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
-            v.f32("window.radius") <= crate::platform::windows::MAX_BLUR_RADIUS && !has_pet(v)
+            let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
+            !(round || chosen(v, "pet") || chosen(v, "shape"))
         }
-        "pet_size" | "pet_hair" | "pet_outfit" => has_pet(v),
-        "window.edge" => v.bool("window.border"),
+        "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
+        // Khung hình con vật luôn đặc và có nét viền riêng.
+        "window.opacity" | "window.border" => !chosen(v, "shape"),
+        "window.edge" => v.bool("window.border") && !chosen(v, "shape"),
         "second" | "motion" => v.bool("seconds"),
         "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),
         "digits_alt" => v.bool("two_tone"),

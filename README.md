@@ -29,11 +29,15 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 - **Đếm giờ** chỉ hiện chữ số. Di chuột vào widget để thấy nút đặt lại, bắt đầu hoặc tạm dừng, và cài đặt. Trang tùy chỉnh có cùng các nút trong khung xem trước.
 - **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, widget chỉ hiện tên; di chuột vào để thấy nút chạy lại, bấm vào tên để tắt và đưa bộ đếm về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
-Trang tùy chỉnh của cả hai có chín **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền, Giấy và bốn mẫu có nhân vật. Chọn mẫu thay toàn bộ hình thức, nhưng giữ kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
+Trang tùy chỉnh của cả hai có chín **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền, Giấy, Mèo, Thỏ và Gấu. Chọn mẫu thay toàn bộ hình thức, nhưng giữ nhân vật, kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
+
+### Khung hình con vật
+
+Mẫu Mèo, Thỏ và Gấu, hoặc mục **Hình khung**, biến chính khung số thành con vật có tai và khuôn mặt. Mắt nhìn theo chuột trên cả màn hình, nhắm lại khi tạm dừng và cười khi hết giờ. **Màu nền** là màu lông, **Màu chữ số** là nét vẽ, **Màu nhấn** là tròng mắt. Phần vẽ nằm trong `src/widget/clock/frame.rs`.
 
 ### Nhân vật
 
-Đếm giờ và đếm ngược có thể có một nhân vật sống trên mép khung: mèo, cô gái, cậu bé hoặc cô gái tai mèo. Chọn mẫu cùng tên, hoặc bật ở nhóm **Nhân vật** và chỉnh kích thước, màu tóc (lông) và màu trang phục.
+Đếm giờ và đếm ngược có thể có một nhân vật sống trên mép khung: mèo, cô gái, cậu bé hoặc cô gái tai mèo. Nhân vật tách riêng với giao diện: chọn ở nhóm **Nhân vật**, đi cùng mẫu nào cũng được, và chỉnh kích thước, màu tóc (lông) và màu trang phục.
 
 - Chưa chạy thì ngồi trên mép khung, đang đếm thì đi qua lại, tạm dừng thì ngủ.
 - Đếm ngược xong, nhân vật nhảy lên gọi bạn. Bấm vào nhân vật để tắt chuông và đưa bộ đếm về thời lượng ban đầu.

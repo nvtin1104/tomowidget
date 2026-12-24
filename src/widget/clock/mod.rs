@@ -6,7 +6,9 @@ mod counter;
 mod dash;
 pub(crate) mod engine;
 mod faces;
+mod frame;
 mod panels;
+mod pen;
 mod pet;
 mod settings;
 
@@ -206,9 +208,8 @@ impl Clock {
         }
         cx.actions.push(Action::StateChanged);
     }
-    /// Nhân vật trên mép khung. Lúc hết giờ, bấm vào nó cũng là tắt.
-    fn pet(&self, ui: &Ui, cx: &mut Cx<'_>, size: Vec2, now: Now) {
-        let mood = {
+    fn mood(&self, now: Now) -> pet::Mood {
+        {
             let engine = &mut self.lock().engine;
             if self.id == "timer" {
                 let watch = &engine.stopwatch;
@@ -227,10 +228,15 @@ impl Clock {
                     Phase::Done => pet::Mood::Waiting,
                 }
             }
-        };
+        }
+    }
+    /// Khuôn mặt của khung và nhân vật trên mép. Lúc hết giờ, bấm vào nhân vật cũng là tắt.
+    fn living(&self, ui: &Ui, cx: &mut Cx<'_>, size: Vec2, now: Now) {
+        let mood = self.mood(now);
         let panel = Rect::from_min_size(ui.max_rect().min, size);
+        cx.hit.extend(frame::show(ui, cx.values, panel, mood, cx.pointer));
         let Some(shown) = pet::show(ui, cx.values, panel, mood, cx.preview) else { return };
-        cx.hit = Some(shown.area);
+        cx.hit.push(shown.area);
         if shown.clicked {
             self.press(cx, Some(Press::Reset), now);
         }
@@ -270,7 +276,16 @@ impl Widget for Clock {
     }
 
     fn headroom(&self, values: &Values) -> f32 {
-        if self.id == "clock" { 0. } else { pet::height(values, values.f32("scale")) }
+        if self.id == "clock" {
+            return 0.;
+        }
+        let scale = values.f32("scale");
+        pet::height(values, scale).max(frame::ears(values, scale))
+    }
+
+    fn backdrop(&self, p: &Painter, panel: Rect, v: &Values) -> bool {
+        let scale = v.f32("scale");
+        self.id != "clock" && frame::body(p, v, panel, scale, frame::radius(v, scale))
     }
 
     fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
@@ -416,7 +431,7 @@ impl Widget for Clock {
         let t = if cx.preview { 0. } else { controls::reveal(ui, full) };
         if self.id == "countdown" {
             let size = self.countdown_view(ui, cx, t, now);
-            self.pet(ui, cx, size, now);
+            self.living(ui, cx, size, now);
             return size;
         }
         let (ms, running) = {
@@ -447,7 +462,7 @@ impl Widget for Clock {
             dim: 1.,
         };
         skin.paint(&p, area, &reading);
-        self.overlay(ui, cx, area, t, running, now);
+        self.overlay(ui, cx, skin.content(area), t, running, now);
         if running {
             let wait = match skin.display {
                 Display::Reel if to_next <= dash::ROLL_MS => 16,
@@ -457,7 +472,7 @@ impl Widget for Clock {
             };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
-        self.pet(ui, cx, size, now);
+        self.living(ui, cx, size, now);
         size
     }
 }
@@ -541,18 +556,22 @@ impl Clock {
         let area = Rect::from_min_size(full.min, vec2(full.width().max(size.x), size.y));
         let name = self.title(v);
         if done {
+            let area = skin.content(area);
+            // Màu xám mặc định của tên khó đọc trên lông màu.
+            let muted = if frame::face_height(v) > 0. { "digits" } else { "caption_color" };
+            let colors = [accent, v.color(muted)];
             // Nhịp sáng nhẹ trong lúc đang kêu.
             if !cx.preview && (0..300).contains(&c.late(now)) {
                 let beat = (now.ms.rem_euclid(1400) as f32 / 1400. * std::f32::consts::TAU).sin();
                 let glow = theme::tint(accent, 0.07 + 0.06 * beat);
-                p.rect_filled(full, v.f32("window.radius"), glow);
+                p.rect_filled(full, frame::radius(v, scale), glow);
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
             if cx.preview {
-                controls::finished_label(&p, area, scale, 0., name, accent);
+                controls::finished_label(&p, area, scale, 0., name, colors);
             } else {
                 controls::ripple(ui, full);
-                let press = controls::finished(ui, area, scale, t, c.fixed, name, accent);
+                let press = controls::finished(ui, area, scale, t, c.fixed, name, colors);
                 self.press(cx, press, now);
             }
             return size;
@@ -585,7 +604,7 @@ impl Clock {
             dim: if matches!(c.phase, Phase::Paused(_)) { 0.55 } else { 1. },
         };
         skin.paint(&p, area, &reading);
-        self.overlay(ui, cx, area, t, running, now);
+        self.overlay(ui, cx, skin.content(area), t, running, now);
         if running || c.fixed {
             let wait = match skin.display {
                 Display::Reel if running => dash::next_frame(to_next).min(100),
@@ -619,7 +638,8 @@ mod tests {
                     values: &values,
                     editing: false,
                     preview: false,
-                    hit: None,
+                    hit: Vec::new(),
+                    pointer: None,
                     actions: vec![],
                 };
                 let mut out = ctx.run_ui(
@@ -701,7 +721,8 @@ mod tests {
                     values: &values,
                     editing: false,
                     preview: false,
-                    hit: None,
+                    hit: Vec::new(),
+                    pointer: None,
                     actions: vec![],
                 };
                 let input = RawInput {
@@ -753,7 +774,14 @@ mod tests {
         events: Vec<Event>,
     ) -> (Vec2, Vec<String>) {
         let mut size = area;
-        let mut cx = Cx { values, editing: false, preview: false, hit: None, actions: vec![] };
+        let mut cx = Cx {
+            values,
+            editing: false,
+            preview: false,
+            hit: Vec::new(),
+            pointer: None,
+            actions: vec![],
+        };
         let input = RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, area)),
@@ -801,7 +829,8 @@ mod tests {
                     values: &values,
                     editing: false,
                     preview: false,
-                    hit: None,
+                    hit: Vec::new(),
+                    pointer: None,
                     actions: vec![],
                 };
                 let input = RawInput {
@@ -854,7 +883,8 @@ mod tests {
                     values: &values,
                     editing: false,
                     preview: false,
-                    hit: None,
+                    hit: Vec::new(),
+                    pointer: None,
                     actions: vec![],
                 };
                 let screen = Rect::from_min_size(Pos2::ZERO, vec2(172., 66. + head));
@@ -871,8 +901,9 @@ mod tests {
                     clock.ui(&mut inner, &mut cx);
                 });
                 out.textures_delta.clear();
-                assert!(screen.contains_rect(cx.hit.unwrap()), "{pet} {:?}", cx.hit);
-                cx.hit.unwrap()
+                let hit = cx.hit[0];
+                assert!(screen.contains_rect(hit), "{pet} {hit:?}");
+                hit
             };
             // Chờ nhân vật chạy về chỗ gọi.
             for _ in 0..100 {
@@ -898,7 +929,15 @@ mod tests {
         theme::install(&ctx);
         let area = Rect::from_min_size(Pos2::ZERO, vec2(172., 66.));
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
-            controls::finished(ui, area, 1., 1., false, "Đếm ngược 6".into(), theme::ACCENT);
+            controls::finished(
+                ui,
+                area,
+                1.,
+                1.,
+                false,
+                "Đếm ngược 6".into(),
+                [theme::ACCENT, MUTED],
+            );
         });
         out.textures_delta.clear();
         let button = out.shapes.iter().find_map(|s| match &s.shape {

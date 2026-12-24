@@ -472,12 +472,26 @@ impl Host {
         let full = ui.max_rect();
         let drag = ui.interact(full, Id::unique("widget-drag"), Sense::DRAG);
 
-        let mut cx =
-            Cx { editing: false, values: &values, preview: false, hit: None, actions: Vec::new() };
+        // Vị trí chuột trên cả màn hình, để mắt của khung nhìn theo được.
+        let pointer = place
+            .window
+            .and_then(Window::rect)
+            .zip(win::cursor())
+            .map(|(r, (x, y))| pos2((x - r.x) as f32, (y - r.y) as f32) / scale);
+        let mut cx = Cx {
+            editing: false,
+            values: &values,
+            preview: false,
+            hit: Vec::new(),
+            pointer,
+            actions: Vec::new(),
+        };
         let mut panel = full;
         panel.min.y = (full.top() + head as f32 / scale).min(full.bottom());
         let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
-        glass(&inner, &values);
+        if !self.widget.backdrop(inner.painter(), panel, &values) {
+            glass(&inner, &values);
+        }
         let size = self.widget.ui(&mut inner, &mut cx);
         let hit = cx.hit;
         for action in cx.actions {
@@ -514,7 +528,7 @@ impl Host {
                 let at = pos2((x - actual.x) as f32, (y - actual.y) as f32) / scale;
                 actual.contains((x, y))
                     && y < actual.y + head
-                    && !hit.is_some_and(|r| r.contains(at))
+                    && !hit.iter().any(|r| r.contains(at))
             });
         if place.through != through {
             window.click_through(through);
@@ -676,11 +690,21 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let head = vec2(0., w.headroom(values));
     let rect = eframe::egui::Rect::from_center_size(area.center() + head / 2., size);
-    let mut cx = Cx { editing: false, values, preview: true, hit: None, actions: Vec::new() };
+    let mut cx = Cx {
+        editing: false,
+        values,
+        preview: true,
+        hit: Vec::new(),
+        pointer: None,
+        actions: Vec::new(),
+    };
     // Ui con tách rời để không đẩy con trỏ bố cục của trang.
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
-    glass(&child, values);
+    if !w.backdrop(child.painter(), rect, values) {
+        glass(&child, values);
+    }
+    cx.pointer = ui.input(|i| i.pointer.latest_pos());
     let next = w.ui(&mut child, &mut cx);
     if next != size {
         ui.data_mut(|d| d.insert_temp(key, next));

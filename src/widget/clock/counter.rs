@@ -2,7 +2,7 @@
 //! widget thật, bản xem trước và ảnh của từng mẫu đều vẽ qua đây.
 
 use super::dash::{Display, Ink, Row};
-use super::pet;
+use super::{frame, pet};
 use crate::theme;
 use crate::widget::Values;
 use eframe::egui::{Color32, Painter, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -29,6 +29,8 @@ pub struct Skin<'a> {
     pad: f32,
     digit: f32,
     caption: Option<f32>,
+    /// Chỗ dành cho khuôn mặt ở nửa trên của khung hình con vật.
+    face: f32,
 }
 
 /// Điều cần hiện ở một thời điểm.
@@ -61,12 +63,13 @@ impl<'a> Skin<'a> {
             v,
             display,
             scale: v.f32("scale"),
-            radius: v.f32("window.radius"),
+            radius: frame::radius(v, v.f32("scale")),
             progress,
             thick: v.f32("progress_size"),
             pad: v.f32("pad"),
             digit: DIGIT_SIZE * v.f32("digit_size"),
             caption: v.bool("caption").then(|| v.f32("caption_size")),
+            face: frame::face_height(v),
         }
     }
 
@@ -97,7 +100,13 @@ impl<'a> Skin<'a> {
         let height = 66. + (self.digit - DIGIT_SIZE) + (self.pad - 14.) + bar;
         // Ô cuộn cao hơn chữ số.
         let height = if self.display == Display::Reel { height + self.digit * 0.2 } else { height };
-        vec2(width, height.max(50.) + caption) * self.scale
+        vec2(width, height.max(50.) + caption + self.face) * self.scale
+    }
+
+    /// Phần khung dành cho số và nút, bên dưới khuôn mặt.
+    pub fn content(&self, mut full: Rect) -> Rect {
+        full.min.y += self.face * self.scale;
+        full
     }
 
     fn rows<'p>(&self, p: &'p Painter, size: f32) -> [Row<'p>; 2] {
@@ -128,7 +137,8 @@ impl<'a> Skin<'a> {
         let accent = v.color("accent").gamma_multiply(r.dim);
         let track = v.color("digits").gamma_multiply(0.09);
         let pad = self.pad * s;
-        let mut body = full.shrink2(vec2(pad, 0.));
+        let inner = self.content(full);
+        let mut body = inner.shrink2(vec2(pad, 0.));
         match (self.progress, r.fraction) {
             (Progress::Fill, Some(fraction)) => {
                 let right = full.left() + full.width() * fraction;
@@ -155,7 +165,7 @@ impl<'a> Skin<'a> {
             _ => {}
         }
         if let Some(size) = self.caption {
-            self.caption(p, full, &mut body, size * s, r);
+            self.caption(p, inner, &mut body, size * s, r);
         }
         self.digits(p, body, r);
     }
@@ -261,16 +271,18 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
         _ => "00:00:12",
     };
     skin.scale = 1.;
-    let head = vec2(0., pet::height(values, 1.));
+    let head = vec2(0., pet::height(values, 1.).max(frame::ears(values, 1.)));
     let full = skin.size(p, text, 0.) + head;
     skin.scale = (rect.width() / full.x).min(rect.height() / full.y).min(1.);
     let mut full = Rect::from_center_size(rect.center(), full * skin.scale);
     full.min.y += head.y * skin.scale;
-    skin.radius *= skin.scale;
+    skin.radius = frame::radius(values, 1.) * skin.scale;
     let fill = values.color("window.background").gamma_multiply(values.f32("window.opacity"));
     let edge = if values.bool("window.border") { 0.32 } else { 0. };
     let edge = Stroke::new(1., values.color("window.edge").gamma_multiply(edge));
-    p.rect(full, skin.radius, fill, edge, StrokeKind::Inside);
+    if !frame::body(p, values, full, skin.scale, skin.radius) {
+        p.rect(full, skin.radius, fill, edge, StrokeKind::Inside);
+    }
     let fraction = if countdown { 0.7 } else { 0.21 };
     let reading = Reading {
         text,
@@ -283,6 +295,7 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
         dim: 1.,
     };
     skin.paint(p, full, &reading);
+    frame::sample(p, values, full, skin.scale);
     pet::sample(p, values, full, skin.scale);
 }
 
@@ -342,11 +355,13 @@ mod tests {
                     ("scale".to_owned(), 1.5.into()),
                     ("caption".to_owned(), true.into()),
                     ("spacing".to_owned(), 0.2.into()),
+                    ("pet".to_owned(), "girl".into()),
                 ]
                 .into();
                 template.apply(&widget.settings(), &mut stored);
                 assert!(!stored.contains_key("spacing"));
                 let values = Values::resolve(&groups, &stored);
+                assert_eq!(values.str("pet"), "girl");
                 assert!(values.bool("caption") && values.f32("scale") == 1.5);
                 // Giá trị sai khóa hoặc ngoài khoảng sẽ bị resolve bỏ qua.
                 let mut expected = values.clone();
@@ -357,7 +372,7 @@ mod tests {
                 assert!(seen.iter().all(|v| !v.same(&values)), "{}", template.name);
                 seen.push(values);
             }
-            assert_eq!(seen.len(), 9);
+            assert_eq!(seen.len(), 8);
         }
     }
 
