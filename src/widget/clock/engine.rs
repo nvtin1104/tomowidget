@@ -191,6 +191,10 @@ impl Countdown {
         }
     }
     /// Cả thời lượng, không đổi trong suốt một lượt đếm.
+    /// Số giây đã qua kể từ đích, âm khi chưa tới.
+    pub fn late(&self, now: Now) -> i64 {
+        self.target.duration_until(now.local).as_secs()
+    }
     pub fn total(&self) -> i64 {
         millis_between(self.start, self.target).max(0)
     }

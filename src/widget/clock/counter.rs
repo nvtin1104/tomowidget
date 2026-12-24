@@ -2,6 +2,7 @@
 //! widget thật, bản xem trước và ảnh của từng mẫu đều vẽ qua đây.
 
 use super::dash::{Display, Ink, Row};
+use super::pet;
 use crate::theme;
 use crate::widget::Values;
 use eframe::egui::{Color32, Painter, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -260,9 +261,11 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
         _ => "00:00:12",
     };
     skin.scale = 1.;
-    let full = skin.size(p, text, 0.);
+    let head = vec2(0., pet::height(values, 1.));
+    let full = skin.size(p, text, 0.) + head;
     skin.scale = (rect.width() / full.x).min(rect.height() / full.y).min(1.);
-    let full = Rect::from_center_size(rect.center(), full * skin.scale);
+    let mut full = Rect::from_center_size(rect.center(), full * skin.scale);
+    full.min.y += head.y * skin.scale;
     skin.radius *= skin.scale;
     let fill = values.color("window.background").gamma_multiply(values.f32("window.opacity"));
     let edge = if values.bool("window.border") { 0.32 } else { 0. };
@@ -280,6 +283,7 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
         dim: 1.,
     };
     skin.paint(p, full, &reading);
+    pet::sample(p, values, full, skin.scale);
 }
 
 /// `HH:MM:SS` thành `MM:SS` khi được phép và phần giờ bằng 0.
@@ -353,7 +357,7 @@ mod tests {
                 assert!(seen.iter().all(|v| !v.same(&values)), "{}", template.name);
                 seen.push(values);
             }
-            assert_eq!(seen.len(), 5);
+            assert_eq!(seen.len(), 9);
         }
     }
 

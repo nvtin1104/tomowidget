@@ -36,6 +36,11 @@ fn color(key: &str, label: &str, default: &str) -> SettingField {
     SettingField::new(key, label, FieldKind::Color(swatches), default)
 }
 
+fn paint(key: &str, label: &str, swatches: [&str; 5]) -> SettingField {
+    let all = swatches.map(String::from).to_vec();
+    SettingField::new(key, label, FieldKind::Color(all), swatches[0])
+}
+
 fn slider(key: &str, label: &str, range: [f64; 3], default: f64) -> SettingField {
     let [min, max, step] = range;
     // Khoảng nhỏ là tỉ lệ, khoảng lớn là điểm.
@@ -104,8 +109,33 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     if countdown {
         progress.push(toggle("progress_grow", t("Đầy dần thay vì vơi dần"), false));
     }
+    let pet = vec![
+        F::choice(
+            "pet",
+            t("Kiểu"),
+            &[
+                ("none", t("Không có")),
+                ("cat", t("Mèo")),
+                ("girl", t("Cô gái")),
+                ("boy", t("Cậu bé")),
+                ("catgirl", t("Tai mèo")),
+            ],
+        ),
+        slider("pet_size", t("Kích thước"), [0.6, 2., 0.05], 1.),
+        paint(
+            "pet_hair",
+            t("Màu tóc, lông"),
+            ["#E8A15C", "#F2D3A0", "#8A5A44", "#5B5F7A", "#F3A9C4"],
+        ),
+        paint(
+            "pet_outfit",
+            t("Màu trang phục"),
+            ["#6C8EF2", "#EF6F7F", "#58B38C", "#9B7BE0", "#F0B647"],
+        ),
+    ];
     let mut all = vec![
         SettingGroup::new(t("Giao diện"), look),
+        SettingGroup::new(t("Nhân vật"), pet),
         SettingGroup::new(t("Chữ số"), digits),
         SettingGroup::new(t("Tên"), caption),
         SettingGroup::new(t("Tiến trình"), progress),
@@ -125,6 +155,24 @@ pub fn templates(id: &str) -> Vec<Template> {
     let off = Value::from(false);
     let s = |text: &str| Value::from(text);
     let n = |x: f64| Value::from(x);
+    // Nhân vật, màu tóc, màu trang phục, nền, chữ số, màu nhấn.
+    let pet = |name: &str, colors: [&str; 5]| {
+        let [hair, outfit, background, digits, accent] = colors;
+        [
+            ("pet", s(name)),
+            ("pet_hair", s(hair)),
+            ("pet_outfit", s(outfit)),
+            ("window.background", s(background)),
+            ("window.opacity", n(1.)),
+            ("window.radius", n(16.)),
+            ("weight", n(600.)),
+            ("digits", s(digits)),
+            ("caption_color", s(digits)),
+            ("accent", s(accent)),
+            ("progress", on.clone()),
+            ("progress_size", n(4.)),
+        ]
+    };
     let plain = [("window.border", off.clone()), ("window.blur", off.clone())];
     vec![
         Template::new(t("Mặc định"), []),
@@ -172,7 +220,7 @@ pub fn templates(id: &str) -> Vec<Template> {
         ),
         Template::new(
             t("Giấy"),
-            plain.into_iter().chain([
+            plain.clone().into_iter().chain([
                 ("weight", n(600.)),
                 ("digits", s("#2B2622")),
                 ("accent", s("#C4472F")),
@@ -180,9 +228,36 @@ pub fn templates(id: &str) -> Vec<Template> {
                 ("window.opacity", n(1.)),
                 ("window.radius", n(12.)),
                 ("caption_color", s("#7A7067")),
-                ("progress", on),
+                ("progress", on.clone()),
                 ("progress_size", n(3.)),
             ]),
+        ),
+        Template::new(
+            t("Mèo"),
+            plain
+                .clone()
+                .into_iter()
+                .chain(pet("cat", ["#E8A15C", "#EF6F7F", "#FFF3E0", "#5A4034", "#E58A3C"])),
+        ),
+        Template::new(
+            t("Cô gái"),
+            plain
+                .clone()
+                .into_iter()
+                .chain(pet("girl", ["#8A5A44", "#EF6F7F", "#FFE4EA", "#7A3B4E", "#EF6F7F"])),
+        ),
+        Template::new(
+            t("Cậu bé"),
+            plain
+                .clone()
+                .into_iter()
+                .chain(pet("boy", ["#5B5F7A", "#6C8EF2", "#E1ECFF", "#2F4470", "#6C8EF2"])),
+        ),
+        Template::new(
+            t("Tai mèo"),
+            plain
+                .into_iter()
+                .chain(pet("catgirl", ["#F3A9C4", "#9B7BE0", "#2C2540", "#F1E9FF", "#C3A6FF"])),
         ),
     ]
 }

@@ -7,6 +7,7 @@ mod dash;
 pub(crate) mod engine;
 mod faces;
 mod panels;
+mod pet;
 mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Template, Tick, Values, Widget};
@@ -205,6 +206,35 @@ impl Clock {
         }
         cx.actions.push(Action::StateChanged);
     }
+    /// Nhân vật trên mép khung. Lúc hết giờ, bấm vào nó cũng là tắt.
+    fn pet(&self, ui: &Ui, cx: &mut Cx<'_>, size: Vec2, now: Now) {
+        let mood = {
+            let engine = &mut self.lock().engine;
+            if self.id == "timer" {
+                let watch = &engine.stopwatch;
+                match (watch.started.is_some(), watch.elapsed(now.ms) > 0) {
+                    (true, _) => pet::Mood::Running,
+                    (false, true) => pet::Mood::Paused,
+                    (false, false) => pet::Mood::Idle,
+                }
+            } else {
+                let c = engine.countdown(now);
+                match c.phase {
+                    Phase::Ready => pet::Mood::Idle,
+                    Phase::Running => pet::Mood::Running,
+                    Phase::Paused(_) => pet::Mood::Paused,
+                    Phase::Done if (0..300).contains(&c.late(now)) => pet::Mood::Ringing,
+                    Phase::Done => pet::Mood::Waiting,
+                }
+            }
+        };
+        let panel = Rect::from_min_size(ui.max_rect().min, size);
+        let Some(shown) = pet::show(ui, cx.values, panel, mood, cx.preview) else { return };
+        cx.hit = Some(shown.area);
+        if shown.clicked {
+            self.press(cx, Some(Press::Reset), now);
+        }
+    }
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -239,6 +269,10 @@ impl Widget for Clock {
         counter::sample(&p, area, self.id, values, &self.title(values));
     }
 
+    fn headroom(&self, values: &Values) -> f32 {
+        if self.id == "clock" { 0. } else { pet::height(values, values.f32("scale")) }
+    }
+
     fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
         if self.id == "clock" {
             return None;
@@ -246,14 +280,15 @@ impl Widget for Clock {
         let mut values = values.clone();
         values.set("scale", 1.);
         let skin = Skin::read(&values);
-        Some(if self.id == "countdown" {
+        let size = if self.id == "countdown" {
             let c = self.lock().engine.countdown(Now::read()).clone();
             countdown_size(ui.painter(), &skin, &c, Now::read())
         } else {
             let ms = self.lock().engine.stopwatch.elapsed(Now::read().ms);
             let text = stopwatch_text(ms, &values, skin.short());
             skin.size(ui.painter(), &text, TIMER_MIN)
-        })
+        };
+        Some(size + vec2(0., self.headroom(&values)))
     }
 
     fn load_state(&self, state: &Value) {
@@ -380,7 +415,9 @@ impl Widget for Clock {
         }
         let t = if cx.preview { 0. } else { controls::reveal(ui, full) };
         if self.id == "countdown" {
-            return self.countdown_view(ui, cx, t, now);
+            let size = self.countdown_view(ui, cx, t, now);
+            self.pet(ui, cx, size, now);
+            return size;
         }
         let (ms, running) = {
             let watch = &self.lock().engine.stopwatch;
@@ -420,6 +457,7 @@ impl Widget for Clock {
             };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
+        self.pet(ui, cx, size, now);
         size
     }
 }
@@ -504,8 +542,7 @@ impl Clock {
         let name = self.title(v);
         if done {
             // Nhịp sáng nhẹ trong lúc đang kêu.
-            let late = c.target.duration_until(now.local).as_secs();
-            if !cx.preview && (0..300).contains(&late) {
+            if !cx.preview && (0..300).contains(&c.late(now)) {
                 let beat = (now.ms.rem_euclid(1400) as f32 / 1400. * std::f32::consts::TAU).sin();
                 let glow = theme::tint(accent, 0.07 + 0.06 * beat);
                 p.rect_filled(full, v.f32("window.radius"), glow);
@@ -578,8 +615,13 @@ mod tests {
             );
             let mut size = vec2(200., 100.);
             let mut draw = |events| {
-                let mut cx =
-                    Cx { values: &values, editing: false, preview: false, actions: vec![] };
+                let mut cx = Cx {
+                    values: &values,
+                    editing: false,
+                    preview: false,
+                    hit: None,
+                    actions: vec![],
+                };
                 let mut out = ctx.run_ui(
                     RawInput {
                         events,
@@ -655,8 +697,13 @@ mod tests {
             let values = Values::resolve(&crate::widget::all_settings(&clock), &Default::default());
             let mut size = vec2(200., 66.);
             let mut draw = |events| {
-                let mut cx =
-                    Cx { values: &values, editing: false, preview: false, actions: vec![] };
+                let mut cx = Cx {
+                    values: &values,
+                    editing: false,
+                    preview: false,
+                    hit: None,
+                    actions: vec![],
+                };
                 let input = RawInput {
                     events,
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
@@ -706,7 +753,7 @@ mod tests {
         events: Vec<Event>,
     ) -> (Vec2, Vec<String>) {
         let mut size = area;
-        let mut cx = Cx { values, editing: false, preview: false, actions: vec![] };
+        let mut cx = Cx { values, editing: false, preview: false, hit: None, actions: vec![] };
         let input = RawInput {
             events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, area)),
@@ -750,8 +797,13 @@ mod tests {
             // Nút chạy lại chỉ có khi chuột ở trên widget.
             let pos = pos2(x, 33.);
             let shapes = |events| {
-                let mut cx =
-                    Cx { values: &values, editing: false, preview: false, actions: vec![] };
+                let mut cx = Cx {
+                    values: &values,
+                    editing: false,
+                    preview: false,
+                    hit: None,
+                    actions: vec![],
+                };
                 let input = RawInput {
                     events,
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, area)),
@@ -775,6 +827,68 @@ mod tests {
             assert!((299_000..=300_000).contains(&c.left(Now::read())));
             assert!(clock.tick(&values).sound.is_none());
             assert_eq!(render(&ctx, &clock, &values, area, vec![]).0, area);
+        }
+    }
+
+    #[test]
+    fn clicking_the_character_stops_a_finished_countdown() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let clock = Clock::new("countdown", "");
+        let mut time = 0.;
+        for pet in ["cat", "girl", "boy", "catgirl"] {
+            let values = Values::resolve(
+                &crate::widget::all_settings(&clock),
+                &[("pet".to_owned(), pet.into())].into(),
+            );
+            let now = Now::read();
+            let mut done = Countdown::new(now);
+            done.start = now.local.checked_sub(300.seconds()).unwrap();
+            (done.target, done.phase) = (now.local, Phase::Done);
+            clock.lock().engine.countdowns = vec![done];
+            assert!(clock.tick(&values).sound.is_some());
+            let head = clock.headroom(&values);
+            let mut draw = |events| {
+                time += 0.05;
+                let mut cx = Cx {
+                    values: &values,
+                    editing: false,
+                    preview: false,
+                    hit: None,
+                    actions: vec![],
+                };
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(172., 66. + head));
+                let input = RawInput {
+                    events,
+                    time: Some(time),
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let mut panel = screen;
+                    panel.min.y += head;
+                    let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
+                    clock.ui(&mut inner, &mut cx);
+                });
+                out.textures_delta.clear();
+                assert!(screen.contains_rect(cx.hit.unwrap()), "{pet} {:?}", cx.hit);
+                cx.hit.unwrap()
+            };
+            // Chờ nhân vật chạy về chỗ gọi.
+            for _ in 0..100 {
+                draw(vec![]);
+            }
+            let pos = draw(vec![]).left_center() + vec2(12., 0.);
+            for pressed in [true, false] {
+                let (button, modifiers) = (PointerButton::Primary, Default::default());
+                let press = Event::PointerButton { pos, button, pressed, modifiers };
+                draw(vec![Event::PointerMoved(pos), press]);
+            }
+            assert_eq!(clock.lock().engine.countdowns[0].phase, Phase::Ready, "{pet}");
+            assert!(clock.tick(&values).sound.is_none());
+            // Đang vui mừng thì bấm không khởi động lại gì.
+            draw(vec![]);
+            assert!(!clock.running());
         }
     }
 

@@ -9,7 +9,8 @@ use crate::sound::Speaker;
 use crate::tray::{self, Command};
 use crate::widget::{self, Action, Cx, Values, Widget};
 use eframe::egui::{
-    Context, Id, Sense, StrokeKind, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2,
+    Context, Id, Sense, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportCommand,
+    ViewportId, pos2, vec2,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -415,6 +416,8 @@ struct Placement {
     /// Đang làm mờ hay không, cùng góc bo đã báo cho hệ thống.
     blur: Option<(bool, f32)>,
     editing: bool,
+    /// Chuột đang ở chỗ trống phía trên khung nên được bấm xuyên qua.
+    through: bool,
 
     source: String,
 
@@ -450,7 +453,11 @@ impl Host {
             ui.multiply_opacity(0.0);
             ctx.request_repaint();
         }
-        let blur = (values.bool("window.blur"), values.f32("window.radius"));
+        let scale = ctx.pixels_per_point();
+        // Tròn pixel để khung không lệch khỏi vị trí đã lưu.
+        let head = (self.widget.headroom(&values) * scale).ceil() as i32;
+        // Windows làm mờ cả cửa sổ, nên dải trong suốt phía trên khung sẽ hiện thành ô mờ.
+        let blur = (values.bool("window.blur") && head == 0, values.f32("window.radius"));
         if let Some(w) = place.window
             && !first
             && place.blur != Some(blur)
@@ -462,12 +469,17 @@ impl Host {
             place.blur = Some(blur);
         }
 
-        glass(ui, &values);
         let full = ui.max_rect();
         let drag = ui.interact(full, Id::unique("widget-drag"), Sense::DRAG);
 
-        let mut cx = Cx { editing: false, values: &values, preview: false, actions: Vec::new() };
-        let size = self.widget.ui(ui, &mut cx);
+        let mut cx =
+            Cx { editing: false, values: &values, preview: false, hit: None, actions: Vec::new() };
+        let mut panel = full;
+        panel.min.y = (full.top() + head as f32 / scale).min(full.bottom());
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
+        glass(&inner, &values);
+        let size = self.widget.ui(&mut inner, &mut cx);
+        let hit = cx.hit;
         for action in cx.actions {
             match action {
                 Action::OpenSettings => {
@@ -495,9 +507,19 @@ impl Host {
             place.editing = cx.editing;
         }
 
-        let scale = ctx.pixels_per_point();
-        let px = ((size.x * scale).ceil() as i32, (size.y * scale).ceil() as i32);
+        let px = ((size.x * scale).ceil() as i32, (size.y * scale).ceil() as i32 + head);
         let Some(actual) = window.rect() else { return };
+        let through = place.drag.is_none()
+            && win::cursor().is_some_and(|(x, y)| {
+                let at = pos2((x - actual.x) as f32, (y - actual.y) as f32) / scale;
+                actual.contains((x, y))
+                    && y < actual.y + head
+                    && !hit.is_some_and(|r| r.contains(at))
+            });
+        if place.through != through {
+            window.click_through(through);
+            place.through = through;
+        }
 
         if drag.drag_started() && !values.bool("window.lock") {
             // Tính từ điểm nhấn, không phải từ lúc vượt ngưỡng kéo.
@@ -521,7 +543,8 @@ impl Host {
                 moved.snapped_to(target.work, (SNAP * scale) as i32).clamped_into(target.rect);
             if drag.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
                 place.drag = None;
-                let at = (rect.x - target.rect.x, rect.y - target.rect.y);
+                // Lưu vị trí của khung, để bật tắt nhân vật không làm nó xê dịch.
+                let at = (rect.x - target.rect.x, rect.y + head - target.rect.y);
                 self.shared.edit(&ctx, &id, |c| {
                     if let Some(item) = c.copies.get_mut(&self.source) {
                         item.screen = target.id.clone();
@@ -531,7 +554,7 @@ impl Host {
             }
             rect
         } else {
-            self.resting_rect(&id, px, scale)
+            self.resting_rect(&id, px, head, scale)
         };
         let pinned = self
             .shared
@@ -552,19 +575,19 @@ impl Host {
         }
     }
 
-    fn resting_rect(&self, id: &str, (w, h): (i32, i32), scale: f32) -> PxRect {
+    fn resting_rect(&self, id: &str, (w, h): (i32, i32), head: i32, scale: f32) -> PxRect {
         let m = &self.monitor;
         let item = self.shared.widget_config(id);
         let item = item.copies.get(&self.source);
         let home = item.is_some_and(|c| c.screen == m.id);
         let position = item.filter(|_| home).and_then(|c| c.position);
         let rect = match position {
-            Some((x, y)) => PxRect { x: m.rect.x + x, y: m.rect.y + y, w, h },
+            Some((x, y)) => PxRect { x: m.rect.x + x, y: m.rect.y + y - head, w, h },
             None => {
                 let margin = DEFAULT_MARGIN * scale;
                 PxRect {
                     x: m.work.right() - w - margin.x as i32,
-                    y: m.work.y + margin.y as i32,
+                    y: m.work.y + margin.y as i32 - head,
                     w,
                     h,
                 }
@@ -651,10 +674,11 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
     values.limit_scale(fit);
     let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
-    let rect = eframe::egui::Rect::from_center_size(area.center(), size);
-    let mut cx = Cx { editing: false, values, preview: true, actions: Vec::new() };
+    let head = vec2(0., w.headroom(values));
+    let rect = eframe::egui::Rect::from_center_size(area.center() + head / 2., size);
+    let mut cx = Cx { editing: false, values, preview: true, hit: None, actions: Vec::new() };
     // Ui con tách rời để không đẩy con trỏ bố cục của trang.
-    let mut child = ui.new_child(eframe::egui::UiBuilder::new().max_rect(rect));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
     glass(&child, values);
     let next = w.ui(&mut child, &mut cx);
@@ -678,6 +702,27 @@ mod tests {
         let a = PxRect { x: 700, y: 20, w: 200, h: 80 };
         let b = free_rect(a, work, &[a]);
         assert!(b.y >= a.bottom());
+    }
+
+    #[test]
+    fn a_character_does_not_move_the_panel() {
+        let ctx = Context::default();
+        let work = PxRect { x: 0, y: 0, w: 1000, h: 900 };
+        let screen = Monitor { rect: work, work, ..monitor("A", true) };
+        let shared = Arc::new(Shared::new(Config::default(), PathBuf::new(), vec![screen.clone()]));
+        let widget = shared.widgets[1].clone();
+        let mut source = String::new();
+        shared.edit(&ctx, "countdown", |c| {
+            let position = Some((300, 200));
+            let item = config::CopyConfig { screen: "A".into(), position, ..Default::default() };
+            source = c.add(item, "Đếm ngược");
+        });
+        let host = Host { shared, widget, source, monitor: screen, title: String::new() };
+        let place = |head| host.resting_rect("countdown", (172, 66 + head), head, 1.);
+        assert_eq!((place(0).y, place(50).y + 50), (200, 200));
+        assert_eq!(place(0).bottom(), place(50).bottom());
+        // Sát mép trên thì đẩy khung xuống vừa đủ thấy nhân vật.
+        assert_eq!(place(250).y, 0);
     }
 
     #[test]

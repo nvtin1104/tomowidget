@@ -390,7 +390,7 @@ fn add(shared: &Shared, ui: &Ui, state: &mut State, id: &str, label: &str) {
 }
 
 fn alarms(shared: &Shared, ui: &mut Ui, w: &dyn Widget, values: &Values) {
-    let mut cx = Cx { values, editing: false, preview: false, actions: Vec::new() };
+    let mut cx = Cx { values, editing: false, preview: false, hit: None, actions: Vec::new() };
     if shared.instance(w, "").controls(ui, &mut cx) {
         shared.edit(ui.ctx(), "clock", |_| {});
     }
@@ -482,8 +482,13 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             });
         } else if m.id == "countdown" {
             heading(ui, t("Thời gian"));
-            let mut cx =
-                Cx { values: &values, editing: false, preview: false, actions: Vec::new() };
+            let mut cx = Cx {
+                values: &values,
+                editing: false,
+                preview: false,
+                hit: None,
+                actions: Vec::new(),
+            };
             if instance.controls(ui, &mut cx) {
                 shared.state_changed(ui.ctx());
             }
@@ -521,11 +526,19 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     });
 }
 
+/// Dải trong suốt của nhân vật cũng không làm mờ được.
+fn has_pet(v: &Values) -> bool {
+    !matches!(v.str("pet"), "" | "none")
+}
+
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
 fn relevant(key: &str, v: &Values) -> bool {
     match key {
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
-        "window.blur" => v.f32("window.radius") <= crate::platform::windows::MAX_BLUR_RADIUS,
+        "window.blur" => {
+            v.f32("window.radius") <= crate::platform::windows::MAX_BLUR_RADIUS && !has_pet(v)
+        }
+        "pet_size" | "pet_hair" | "pet_outfit" => has_pet(v),
         "window.edge" => v.bool("window.border"),
         "second" | "motion" => v.bool("seconds"),
         "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),

@@ -20,8 +20,8 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
     MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCCALCSIZE, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_SYSMENU,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCCALCSIZE, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_SYSMENU,
 };
 use windows::core::{BOOL, PCWSTR, s, w};
 
@@ -223,6 +223,21 @@ impl Window {
                 self.hwnd(),
                 GWL_EXSTYLE,
                 if editing { style & !flag } else { style | flag },
+            );
+        }
+    }
+
+    /// Cho chuột bấm xuyên xuống cửa sổ bên dưới. Không dùng lệnh sẵn có của egui vì winit ghi lại
+    /// cả kiểu cửa sổ, làm mất các cờ đặt ở [`Self::make_tool_window`].
+    pub fn click_through(self, on: bool) {
+        // SAFETY: chỉ đổi cờ nhận chuột của cửa sổ widget do ứng dụng tạo.
+        unsafe {
+            let style = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
+            let flags = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+            SetWindowLongPtrW(
+                self.hwnd(),
+                GWL_EXSTYLE,
+                if on { style | flags } else { style & !flags },
             );
         }
     }

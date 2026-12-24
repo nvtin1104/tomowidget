@@ -232,6 +232,8 @@ pub struct Cx<'a> {
     pub editing: bool,
     /// Bản xem trước trong app quản lý: chỉ vẽ, không nhận thao tác.
     pub preview: bool,
+    /// Phần nhận chuột trong khoảng [`Widget::headroom`]; chỗ còn lại cho bấm xuyên qua.
+    pub hit: Option<Rect>,
     pub actions: Vec<Action>,
 }
 
@@ -269,6 +271,10 @@ pub trait Widget: Send + Sync {
     fn natural_size(&self, _ui: &Ui, _values: &Values) -> Option<Vec2> {
         None
     }
+    /// Dải trong suốt phía trên khung mà widget được vẽ vào.
+    fn headroom(&self, _values: &Values) -> f32 {
+        0.
+    }
     /// Đang chạy, tạm dừng hoặc đã hết giờ.
     fn running(&self) -> bool {
         false
@@ -280,7 +286,8 @@ pub trait Widget: Send + Sync {
     fn preview_controls(&self, _ui: &mut Ui, _area: Rect, _values: &Values) -> bool {
         false
     }
-    /// Vẽ vào toàn bộ `ui` và trả về kích thước cửa sổ mong muốn (điểm logic).
+    /// Vẽ vào toàn bộ `ui` và trả về kích thước khung mong muốn (điểm logic), chưa gồm
+    /// [`Widget::headroom`].
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2;
 }
 
