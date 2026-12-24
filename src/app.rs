@@ -4,7 +4,6 @@
 use crate::config::{self, Config, WidgetConfig};
 use crate::platform::windows::{self as win, Instance, Monitor, PxRect, Window};
 use crate::sound::Speaker;
-use crate::theme;
 use crate::tray::{self, Command};
 use crate::widget::{self, Action, Cx, Values, Widget};
 use eframe::egui::{
@@ -25,7 +24,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+type Key = (String, String);
+type Instances = HashMap<Key, Arc<dyn Widget>>;
 pub struct Shared {
+    instances: Mutex<Instances>,
+    bounds: Mutex<HashMap<Key, (String, PxRect, bool)>>,
+    pub focus: Mutex<Option<Key>>,
+    saving: Mutex<()>,
     config: Mutex<Config>,
     monitors: Mutex<Vec<Monitor>>,
     pub widgets: Vec<Arc<dyn Widget>>,
@@ -33,11 +38,31 @@ pub struct Shared {
     dirty: AtomicBool,
     /// Danh sách viewport cần dựng lại, kể cả khi cửa sổ gốc đang ẩn.
     relayout: AtomicBool,
+    redraw_widgets: AtomicBool,
     open: AtomicBool,
     quit: AtomicBool,
 }
 
 impl Shared {
+    fn new(config: Config, path: PathBuf, monitors: Vec<Monitor>) -> Self {
+        let widgets = widget::registry();
+        Self {
+            instances: Mutex::default(),
+            bounds: Mutex::default(),
+            focus: Mutex::default(),
+            saving: Mutex::default(),
+            config: Mutex::new(config),
+            monitors: Mutex::new(monitors),
+            widgets,
+            path,
+            dirty: AtomicBool::new(false),
+            relayout: AtomicBool::new(true),
+            redraw_widgets: AtomicBool::new(true),
+            open: AtomicBool::new(false),
+            quit: AtomicBool::new(false),
+        }
+    }
+
     pub fn monitors(&self) -> Vec<Monitor> {
         lock(&self.monitors).clone()
     }
@@ -46,11 +71,33 @@ impl Shared {
         lock(&self.config).widgets.get(id).cloned().unwrap_or_default()
     }
 
-    pub fn values(&self, w: &dyn Widget) -> Values {
-        let stored = self.widget_config(&w.manifest().id).values;
+    pub fn instance(&self, w: &dyn Widget, source: &str) -> Arc<dyn Widget> {
+        let id = w.manifest().id;
+        let source = if id == "clock" { "" } else { source };
+        let mut instances = lock(&self.instances);
+        instances
+            .entry((id.clone(), source.to_owned()))
+            .or_insert_with(|| {
+                let copy = w.spawn();
+                let group = self.widget_config(&id);
+                if let Some(c) =
+                    if id == "clock" { Some(&group.shared) } else { group.copies.get(source) }
+                {
+                    copy.load_state(&c.state);
+                }
+                copy
+            })
+            .clone()
+    }
+    pub fn values(&self, w: &dyn Widget, source: &str) -> Values {
+        let cfg = lock(&self.config);
+        let mut stored = Default::default();
+        if let Some(group) = cfg.widgets.get(&w.manifest().id) {
+            stored = group.copies.get(source).map(|c| c.values.clone()).unwrap_or_default();
+            stored.extend(group.shared.values.clone());
+        }
         Values::resolve(&widget::all_settings(w), &stored)
     }
-
     /// Sửa cấu hình của một widget, hẹn lưu và vẽ lại mọi cửa sổ.
     pub fn edit(&self, ctx: &Context, id: &str, f: impl FnOnce(&mut WidgetConfig)) {
         f(lock(&self.config).widgets.entry(id.to_owned()).or_default());
@@ -59,29 +106,76 @@ impl Shared {
         self.repaint(ctx);
     }
 
-    /// Các màn hình đang hiện widget này. Không còn màn hình nào đã chọn thì dùng màn hình chính.
-    pub fn shown_on(&self, id: &str) -> Vec<Monitor> {
-        select_monitors(&self.widget_config(id).monitors, self.monitors())
+    fn shown_on(&self, id: &str) -> Vec<(String, Monitor)> {
+        let all = self.monitors();
+        let main = all.iter().find(|m| m.primary).or(all.first());
+        self.widget_config(id)
+            .copies
+            .into_iter()
+            .filter(|(_, item)| item.visible)
+            .filter_map(|(key, item)| {
+                let screen = all.iter().find(|m| m.id == item.screen).or(main)?;
+                Some((key, screen.clone()))
+            })
+            .collect()
     }
-
-    fn repaint(&self, ctx: &Context) {
-        ctx.request_repaint_of(ViewportId::ROOT);
-        for w in &self.widgets {
-            let id = w.manifest().id;
-            for m in self.shown_on(&id) {
-                ctx.request_repaint_of(viewport_id(&id, &m.id));
+    pub fn set_copy(&self, ctx: &Context, id: &str, source: &str, on: bool) {
+        self.edit(ctx, id, |c| {
+            if let Some(item) = c.copies.get_mut(source) {
+                item.visible = on
             }
+        });
+    }
+    pub fn switch_mode(&self, ctx: &Context, w: &dyn Widget, key: &str) {
+        let mode = if self.values(w, key).str("mode") == "timer" { "countdown" } else { "timer" };
+        self.instance(w, key).pause_mode();
+        self.edit(ctx, "timer", |c| {
+            if let Some(item) = c.copies.get_mut(key) {
+                item.values.insert("mode".into(), mode.into());
+            }
+        });
+    }
+    pub fn remove_item(&self, ctx: &Context, id: &str, key: &str) {
+        let mut instances = lock(&self.instances);
+        instances.remove(&(id.into(), key.into()));
+        self.edit(ctx, id, |c| {
+            c.copies.remove(key);
+        });
+    }
+    /// Mục đang ẩn vẫn phải tick: ẩn widget không được làm mất báo giờ.
+    fn tick_sources(&self, id: &str) -> Vec<String> {
+        if id == "clock" {
+            return vec![String::new()];
         }
+        self.widget_config(id).copies.into_keys().collect()
+    }
+    pub fn state_changed(&self, ctx: &Context) {
+        self.dirty.store(true, Relaxed);
+        self.repaint(ctx);
+    }
+    fn repaint(&self, ctx: &Context) {
+        // request_repaint_of tạo viewport mặc định nếu ID chưa được đăng ký.
+        // Chỉ cửa sổ gốc được lên lịch vẽ cho các widget sau khi đăng ký chúng.
+        self.redraw_widgets.store(true, Relaxed);
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     fn save(&self) {
+        let _guard = lock(&self.saving);
         if !self.dirty.swap(false, Relaxed) {
             return;
         }
         let config = {
+            let instances = lock(&self.instances);
             let mut config = lock(&self.config);
-            for w in &self.widgets {
-                config.widgets.entry(w.manifest().id).or_default().state = w.save_state();
+            for ((id, source), w) in instances.iter() {
+                if let Some(group) = config.widgets.get_mut(id) {
+                    if id == "clock" {
+                        group.shared.state = w.save_state();
+                    } else if let Some(item) = group.copies.get_mut(source) {
+                        item.state = w.save_state();
+                    }
+                }
             }
             config.clone()
         };
@@ -92,19 +186,13 @@ impl Shared {
     }
 }
 
-fn select_monitors(chosen: &[String], all: Vec<Monitor>) -> Vec<Monitor> {
-    let some = all.iter().any(|m| chosen.contains(&m.id));
-    all.into_iter().filter(|m| if some { chosen.contains(&m.id) } else { m.primary }).collect()
+fn viewport_id(widget: &str, key: &str) -> ViewportId {
+    ViewportId::from_hash_of((widget, key))
 }
-
-fn viewport_id(widget: &str, monitor: &str) -> ViewportId {
-    ViewportId::from_hash_of((widget, monitor))
-}
-
 pub struct App {
     pub shared: Arc<Shared>,
     pub manager: crate::manager::State,
-    windows: HashMap<(String, String), Arc<Mutex<Placement>>>,
+    windows: HashMap<ViewportId, Arc<Mutex<Placement>>>,
     styled: bool,
     start_hidden: bool,
     _tray: Option<tray_icon::TrayIcon>,
@@ -116,26 +204,15 @@ impl App {
         instance: Instance,
         start_hidden: bool,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        theme::install(&cc.egui_ctx);
+        crate::theme::install(&cc.egui_ctx);
         let path = config::path();
-        let config = config::load(&path);
-        let widgets = widget::registry();
-        for w in &widgets {
-            if let Some(c) = config.widgets.get(&w.manifest().id) {
-                w.load_state(&c.state);
-            }
-        }
-        let shared = Arc::new(Shared {
-            config: Mutex::new(config),
-            monitors: Mutex::new(win::monitors()),
-            widgets,
-            path,
-            dirty: AtomicBool::new(false),
-            relayout: AtomicBool::new(true),
-            open: AtomicBool::new(false),
-            quit: AtomicBool::new(false),
-        });
-
+        let config = config::load(&path).inspect_err(|e| {
+            win::report_config_error(&format!(
+                "Không thể đọc hoặc sao lưu {}. Tệp gốc được giữ nguyên.\n{e}",
+                path.display()
+            ))
+        })?;
+        let shared = Arc::new(Shared::new(config, path, win::monitors()));
         let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
         instance.on_second_launch(move || {
             s.open.store(true, Relaxed);
@@ -170,16 +247,16 @@ impl App {
 
     fn show_widgets(&mut self, ctx: &Context) {
         let mut alive = Vec::new();
+        let mut visible = Vec::new();
+        let redraw = self.shared.redraw_widgets.swap(false, Relaxed);
         for w in &self.shared.widgets {
             let id = w.manifest().id;
-            if !self.shared.widget_config(&id).enabled {
-                continue;
-            }
-            for m in self.shared.shown_on(&id) {
-                let key = (id.clone(), m.id.clone());
-                alive.push(key.clone());
-                let placement = self.windows.entry(key).or_default().clone();
-                let title = format!("{TITLE} · {id} · {}", m.id);
+            for (source, m) in self.shared.shown_on(&id) {
+                alive.push((id.clone(), source.clone()));
+                let viewport = viewport_id(&id, &source);
+                visible.push(viewport);
+                let placement = self.windows.entry(viewport).or_default().clone();
+                let title = format!("{TITLE} · {id} · {source}");
                 let builder = ViewportBuilder::default()
                     .with_title(title.clone())
                     .with_inner_size([200.0, 80.0])
@@ -189,18 +266,23 @@ impl App {
                     .with_always_on_top()
                     .with_taskbar(false)
                     .with_active(false);
-                let host =
-                    Host { shared: self.shared.clone(), widget: w.clone(), monitor: m, title };
-                ctx.show_viewport_deferred(
-                    viewport_id(&id, &host.monitor.id),
-                    builder,
-                    move |ui, _| {
-                        host.show(ui, &mut lock(&placement));
-                    },
-                );
+                let host = Host {
+                    shared: self.shared.clone(),
+                    widget: self.shared.instance(&**w, &source),
+                    source: source.clone(),
+                    monitor: m,
+                    title,
+                };
+                ctx.show_viewport_deferred(viewport, builder, move |ui, _| {
+                    host.show(ui, &mut lock(&placement));
+                });
+                if redraw {
+                    ctx.request_repaint_of(viewport);
+                }
             }
         }
-        self.windows.retain(|k, _| alive.contains(k));
+        lock(&self.shared.bounds).retain(|k, _| alive.contains(k));
+        self.windows.retain(|k, _| visible.contains(k));
     }
 }
 
@@ -221,9 +303,17 @@ impl eframe::App for App {
             root(ViewportCommand::Visible(false));
         }
         if self.shared.open.swap(false, Relaxed) {
-            root(ViewportCommand::Visible(true));
-            root(ViewportCommand::Minimized(false));
-            root(ViewportCommand::Focus);
+            let window = Window::find(TITLE);
+            if window.is_none_or(|w| !w.is_visible()) {
+                root(ViewportCommand::Visible(true));
+            }
+            if ctx.input(|i| i.viewport().minimized == Some(true)) {
+                root(ViewportCommand::Minimized(false));
+            }
+            if !ctx.input(|i| i.focused) {
+                root(ViewportCommand::Focus);
+            }
+            ctx.request_repaint_of(ViewportId::ROOT);
         }
         if self.shared.relayout.swap(false, Relaxed) {
             root(ViewportCommand::RequestPaintWhileHidden);
@@ -242,30 +332,34 @@ impl eframe::App for App {
             w.round_corners();
             self.styled = true;
         }
-        self.show_widgets(&ui.ctx().clone());
         crate::manager::show(self, ui);
+        self.show_widgets(&ui.ctx().clone());
     }
 }
 
 fn background(shared: &Shared, ctx: &Context) {
-    let mut speaker = Speaker::default();
+    let mut speakers = HashMap::<Key, Speaker>::new();
     let mut checked = Instant::now();
     let mut saved = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(200));
-        let mut sound = None;
+        let mut playing = Vec::new();
         for w in &shared.widgets {
-            if !shared.widget_config(&w.manifest().id).enabled {
-                continue;
-            }
-            let tick = w.tick(&shared.values(&**w));
-            sound = sound.or(tick.sound);
-            if tick.changed {
-                shared.dirty.store(true, Relaxed);
-                shared.repaint(ctx);
+            for source in shared.tick_sources(&w.manifest().id) {
+                let copy = shared.instance(&**w, &source);
+                let tick = copy.tick(&shared.values(&*copy, &source));
+                if tick.sound.is_some() {
+                    let key = (w.manifest().id, source);
+                    speakers.entry(key.clone()).or_default().set(tick.sound);
+                    playing.push(key);
+                }
+                if tick.changed {
+                    shared.dirty.store(true, Relaxed);
+                    shared.repaint(ctx);
+                }
             }
         }
-        speaker.set(sound);
+        speakers.retain(|k, _| playing.contains(k));
 
         if checked.elapsed() > Duration::from_secs(2) {
             checked = Instant::now();
@@ -290,12 +384,15 @@ fn background(shared: &Shared, ctx: &Context) {
 struct Placement {
     window: Option<Window>,
     blur: Option<bool>,
-    raised: f64,
-    /// Con trỏ và khung cửa sổ lúc bắt đầu kéo.
+    editing: bool,
+
+    source: String,
+
     drag: Option<((i32, i32), PxRect)>,
 }
 
 struct Host {
+    source: String,
     shared: Arc<Shared>,
     widget: Arc<dyn Widget>,
     monitor: Monitor,
@@ -306,8 +403,12 @@ impl Host {
     fn show(&self, ui: &mut Ui, place: &mut Placement) {
         let ctx = ui.ctx().clone();
         let id = self.widget.manifest().id;
-        let values = self.shared.values(&*self.widget);
+        let values = self.shared.values(&*self.widget, &self.source);
 
+        if place.source != self.source {
+            place.source.clone_from(&self.source);
+            place.drag = None;
+        }
         let first = place.window.is_none();
         if first {
             place.window = Window::find(&self.title);
@@ -328,30 +429,31 @@ impl Host {
             place.blur = Some(blur);
         }
 
-        glass(ui, values.f32("window.opacity"));
+        glass(ui, &values);
         let full = ui.max_rect();
         let drag = ui.interact(full, Id::unique("widget-drag"), Sense::DRAG);
 
-        let mut cx = Cx { values: &values, preview: false, actions: Vec::new() };
+        let mut cx = Cx { editing: false, values: &values, preview: false, actions: Vec::new() };
         let size = self.widget.ui(ui, &mut cx);
         for action in cx.actions {
             match action {
+                Action::SwitchMode => self.shared.switch_mode(&ctx, &*self.widget, &self.source),
+                Action::HideCopy => self.shared.set_copy(&ctx, &id, &self.source, false),
                 Action::OpenSettings => {
+                    *lock(&self.shared.focus) = Some((id.clone(), self.source.clone()));
                     self.shared.open.store(true, Relaxed);
                     ctx.request_repaint_of(ViewportId::ROOT);
                 }
                 Action::StateChanged => {
-                    self.shared.dirty.store(true, Relaxed);
-                    self.shared.repaint(&ctx);
+                    self.shared.state_changed(&ctx);
                 }
             }
         }
 
         let Some(window) = place.window else { return };
-        let now = ui.input(|i| i.time);
-        if now - place.raised > 2.0 {
-            place.raised = now;
-            window.raise_topmost();
+        if place.editing != cx.editing {
+            window.allow_keyboard(cx.editing);
+            place.editing = cx.editing;
         }
 
         let scale = ctx.pixels_per_point();
@@ -370,17 +472,41 @@ impl Host {
                 w: px.0,
                 h: px.1,
             };
-            let target = self.target_monitor(&id, cursor);
+            let target = self
+                .shared
+                .monitors()
+                .into_iter()
+                .find(|m| m.rect.contains(cursor))
+                .unwrap_or_else(|| self.monitor.clone());
             let rect =
                 moved.snapped_to(target.work, (SNAP * scale) as i32).clamped_into(target.rect);
             if drag.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
                 place.drag = None;
-                self.drop_on(&ctx, &id, &target, rect);
+                let at = (rect.x - target.rect.x, rect.y - target.rect.y);
+                self.shared.edit(&ctx, &id, |c| {
+                    if let Some(item) = c.copies.get_mut(&self.source) {
+                        item.screen = target.id.clone();
+                        item.position = Some(at);
+                    }
+                });
             }
             rect
         } else {
             self.resting_rect(&id, px, scale)
         };
+        let pinned = self
+            .shared
+            .widget_config(&id)
+            .copies
+            .get(&self.source)
+            .is_some_and(|c| c.screen == self.monitor.id && c.position.is_some());
+        let previous = lock(&self.shared.bounds)
+            .insert((id, self.source.clone()), (self.monitor.id.clone(), wanted, pinned));
+        if previous.as_ref().is_none_or(|(target, _, was_pinned)| {
+            *target != self.monitor.id || pinned != *was_pinned
+        }) {
+            self.shared.repaint(&ctx);
+        }
         if wanted != actual {
             window.set_rect(wanted);
             ctx.request_repaint();
@@ -389,7 +515,11 @@ impl Host {
 
     fn resting_rect(&self, id: &str, (w, h): (i32, i32), scale: f32) -> PxRect {
         let m = &self.monitor;
-        let rect = match self.shared.widget_config(id).positions.get(&m.id) {
+        let item = self.shared.widget_config(id);
+        let item = item.copies.get(&self.source);
+        let home = item.is_some_and(|c| c.screen == m.id);
+        let position = item.filter(|_| home).and_then(|c| c.position);
+        let rect = match position {
             Some((x, y)) => PxRect { x: m.rect.x + x, y: m.rect.y + y, w, h },
             None => {
                 let margin = DEFAULT_MARGIN * scale;
@@ -401,51 +531,88 @@ impl Host {
                 }
             }
         };
-        rect.clamped_into(m.rect)
-    }
-
-    /// Màn hình dưới con trỏ, trừ khi ở đó đã có sẵn widget này.
-    fn target_monitor(&self, id: &str, cursor: (i32, i32)) -> Monitor {
-        let taken = self.shared.shown_on(id);
-        self.shared
-            .monitors()
-            .into_iter()
-            .find(|m| m.rect.contains(cursor) && !taken.contains(m))
-            .unwrap_or_else(|| self.monitor.clone())
-    }
-
-    fn drop_on(&self, ctx: &Context, id: &str, target: &Monitor, rect: PxRect) {
-        let mut shown: Vec<String> = self.shared.shown_on(id).into_iter().map(|m| m.id).collect();
-        self.shared.edit(ctx, id, |c| {
-            let at = (rect.x - target.rect.x, rect.y - target.rect.y);
-            c.positions.insert(target.id.clone(), at);
-            if target.id != self.monitor.id {
-                shown.retain(|m| *m != self.monitor.id);
-                shown.push(target.id.clone());
-                c.monitors = shown;
-            }
-        });
+        if position.is_some() {
+            return rect.clamped_into(m.rect);
+        }
+        // Ưu tiên bản tại chỗ, sau đó đến các bản tạm theo thứ tự cố định.
+        let key = (id.to_owned(), self.source.clone());
+        let bounds = lock(&self.shared.bounds);
+        let occupied: Vec<_> = bounds
+            .iter()
+            .filter(|(k, (target, _, pinned))| {
+                **k != key && target == &m.id && (*pinned || *k < &key)
+            })
+            .map(|(_, (_, r, _))| *r)
+            .collect();
+        free_rect(rect, m.work, &occupied)
     }
 }
 
-/// Nền kính và viền mảnh.
-pub fn glass(ui: &Ui, opacity: f32) {
-    let rect = ui.max_rect();
-    let fill = theme::OBSIDIAN.gamma_multiply(opacity);
-    ui.painter().rect(rect, theme::RADIUS, fill, theme::hairline(), StrokeKind::Inside);
+fn free_rect(rect: PxRect, work: PxRect, occupied: &[PxRect]) -> PxRect {
+    let base = rect.clamped_into(work);
+    let mut xs = vec![base.x, work.x];
+    let mut ys = vec![base.y, work.y];
+    for r in occupied {
+        xs.extend([r.x - base.w - 10, r.right() + 10]);
+        ys.extend([r.bottom() + 10, r.y - base.h - 10]);
+    }
+    for x in xs {
+        for &y in &ys {
+            let candidate = PxRect { x, y, ..base }.clamped_into(work);
+            if occupied.iter().all(|r| {
+                candidate.right() <= r.x
+                    || candidate.x >= r.right()
+                    || candidate.bottom() <= r.y
+                    || candidate.y >= r.bottom()
+            }) {
+                return candidate;
+            }
+        }
+    }
+    base
+}
+
+fn glass(ui: &Ui, v: &Values) {
+    let fill = v.color("window.background").gamma_multiply(v.f32("window.opacity"));
+    let line = if v.bool("window.border") {
+        eframe::egui::Stroke::new(1., v.color("window.edge").gamma_multiply(0.32))
+    } else {
+        eframe::egui::Stroke::NONE
+    };
+    ui.painter().rect(ui.max_rect(), v.f32("window.radius"), fill, line, StrokeKind::Inside);
 }
 
 /// Kích thước widget ở lần vẽ trước, dùng để căn giữa bản xem trước.
-pub fn preview(ui: &mut Ui, shared: &Shared, w: &dyn Widget, area: eframe::egui::Rect) {
-    let values = shared.values(w);
+pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui::Rect) {
     let key = Id::unique(("preview-size", w.manifest().id));
+    let mut values = values.clone();
+    let max_scale = match values.str("face") {
+        "analog" => (area.height() - 14.) / 150.,
+        "date" => (area.height() - 14.) / 96.,
+        "minimal" => (area.height() - 14.) / 72.,
+        _ => (area.height() - 14.) / 94.,
+    };
+    let fit = if w.manifest().id == "clock" {
+        max_scale * (area.height() - 40.) / (area.height() - 14.)
+    } else {
+        max_scale
+    };
+    values.limit_scale(fit.min(
+        (area.width() - 28.)
+            / if w.manifest().id == "timer" && values.str("mode") == "countdown" {
+                290.
+            } else {
+                226.
+            },
+    ));
+    let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let rect = eframe::egui::Rect::from_center_size(area.center(), size);
-    let mut cx = Cx { values: &values, preview: true, actions: Vec::new() };
+    let mut cx = Cx { editing: false, values, preview: true, actions: Vec::new() };
     // Ui con tách rời để không đẩy con trỏ bố cục của trang.
     let mut child = ui.new_child(eframe::egui::UiBuilder::new().max_rect(rect));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
-    glass(&child, values.f32("window.opacity"));
+    glass(&child, values);
     let next = w.ui(&mut child, &mut cx);
     if next != size {
         ui.data_mut(|d| d.insert_temp(key, next));
@@ -461,18 +628,328 @@ mod tests {
         Monitor { id: id.into(), rect: PxRect::default(), work: PxRect::default(), primary }
     }
 
-    fn pick(chosen: &[&str]) -> Vec<String> {
-        let all = vec![monitor("A", true), monitor("B", false)];
-        let chosen: Vec<String> = chosen.iter().map(|s| (*s).into()).collect();
-        select_monitors(&chosen, all).into_iter().map(|m| m.id).collect()
+    #[test]
+    fn avoids_overlap() {
+        let work = PxRect { x: 0, y: 0, w: 1000, h: 900 };
+        let a = PxRect { x: 700, y: 20, w: 200, h: 80 };
+        let b = free_rect(a, work, &[a]);
+        assert!(b.y >= a.bottom());
     }
 
     #[test]
-    fn chooses_monitors() {
-        assert_eq!(pick(&[]), ["A"]);
-        assert_eq!(pick(&["B"]), ["B"]);
-        assert_eq!(pick(&["A", "B"]), ["A", "B"]);
-        assert_eq!(pick(&["đã rút", "B"]), ["B"]);
-        assert_eq!(pick(&["đã rút"]), ["A"]);
+    fn shared_alarms_run_once_without_windows_and_survive_deletion() {
+        use crate::widget::clock::engine::{Alarm, Now};
+        let ctx = Context::default();
+        let path = std::env::temp_dir().join(format!("tomo-global-{}.json", std::process::id()));
+        let shared = Shared::new(Config::default(), path.clone(), vec![monitor("A", true)]);
+        let w = &*shared.widgets[1];
+        let mut key = String::new();
+        shared.edit(&ctx, "clock", |c| key = c.add(Default::default(), "Đồng hồ"));
+        let clock = shared.instance(w, &key);
+        assert!(Arc::ptr_eq(&clock, &shared.instance(w, "other")));
+        let now = Now::read();
+        let mut alarm = Alarm::new(7, 15, [true; 7], "Dậy", now);
+        alarm.next = Some(now.local);
+        clock.load_state(&serde_json::json!({"alarms":[alarm]}));
+        shared.remove_item(&ctx, "clock", &key);
+        assert!(shared.shown_on("clock").is_empty());
+        assert_eq!(shared.tick_sources("clock"), [""]);
+        let tick = shared.instance(w, "").tick(&shared.values(w, ""));
+        assert!(tick.changed && tick.sound.is_some());
+        shared.save();
+        let cfg = config::load(&path).unwrap();
+        assert!(cfg.widgets["clock"].copies.is_empty());
+        assert_eq!(cfg.widgets["clock"].shared.state["ringing"][0]["label"], "Dậy");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn items_keep_independent_state_across_moves_and_restart() {
+        let ctx = Context::default();
+        let path = std::env::temp_dir().join(format!("tomo-list-{}.json", std::process::id()));
+        let screens = vec![monitor("A", true), monitor("B", false)];
+        let shared = Shared::new(Config::default(), path.clone(), screens.clone());
+        let w = &*shared.widgets[0];
+        let mut keys = vec![];
+        shared.edit(&ctx, "timer", |c| {
+            for _ in 0..2 {
+                keys.push(c.add(
+                    config::CopyConfig { visible: true, screen: "A".into(), ..Default::default() },
+                    "Đếm giờ",
+                ));
+            }
+        });
+        let [a, b] = keys.as_slice() else { panic!() };
+        assert_eq!(shared.shown_on("timer").len(), 2);
+        shared
+            .instance(w, a)
+            .load_state(&serde_json::json!({"stopwatch":{"started":1,"accumulated":3}}));
+        shared.switch_mode(&ctx, w, a);
+        assert_eq!(shared.values(w, a).str("mode"), "countdown");
+        assert_eq!(shared.values(w, b).str("mode"), "timer");
+        let state = shared.instance(w, a).save_state();
+        assert!(state["stopwatch"]["started"].is_null());
+        assert_ne!(state, shared.instance(w, b).save_state());
+        shared.edit(&ctx, "timer", |c| c.copies.get_mut(a).unwrap().screen = "B".into());
+        lock(&shared.monitors).pop();
+        assert_eq!(shared.shown_on("timer")[0].1.id, "A");
+        shared.remove_item(&ctx, "timer", b);
+        shared.save();
+        let next = Shared::new(config::load(&path).unwrap(), path.clone(), screens);
+        assert_eq!(next.shown_on("timer").len(), 1);
+        assert_eq!(next.shown_on("timer")[0].1.id, "B");
+        assert_eq!(next.instance(w, a).save_state(), state);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn hidden_items_still_ring() {
+        let ctx = Context::default();
+        let shared = Shared::new(Config::default(), PathBuf::new(), vec![monitor("A", true)]);
+        let w = &*shared.widgets[0];
+        let mut key = String::new();
+        shared.edit(&ctx, "timer", |c| key = c.add(Default::default(), "Đếm ngược"));
+        shared
+            .instance(w, &key)
+            .load_state(&serde_json::json!({"timer":{"Running":{"end":1,"total":1}}}));
+        assert!(shared.shown_on("timer").is_empty());
+        assert_eq!(shared.tick_sources("timer"), [key.clone()]);
+        let tick = shared.instance(w, &key).tick(&shared.values(w, &key));
+        assert!(tick.changed);
+    }
+
+    #[test]
+    fn sidebar_has_clock_and_list_pages() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            _tray: None,
+        };
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 620.))),
+                    ..Default::default()
+                },
+                |ui| crate::manager::show(&mut app, ui),
+            );
+            frame.textures_delta.clear();
+            frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.visual_bounding_rect().center()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Bấm lần lượt: thêm đồng hồ, quay lại danh sách, mở lại mục, sang trang Đồng hồ.
+        for (click, expected) in [
+            ("+  Đồng hồ", "‹  Danh sách widget"),
+            ("‹  Danh sách widget", "Tùy chỉnh"),
+            ("Tùy chỉnh", "Mặt đồng hồ"),
+            ("Đồng hồ", "Thêm widget"),
+        ] {
+            draw(vec![]);
+            let pos = draw(vec![])
+                .into_iter()
+                .find(|(t, _)| t == click)
+                .unwrap_or_else(|| panic!("Thiếu nút {click}"))
+                .1;
+            for pressed in [true, false] {
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            draw(vec![]);
+            let texts = draw(vec![]);
+            assert!(texts.iter().any(|(t, _)| t == expected), "{click}: {texts:?}");
+        }
+        assert_eq!(app.shared.widget_config("clock").copies.len(), 1);
+    }
+
+    #[test]
+    fn repaint_does_not_create_windows_for_disabled_widgets() {
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        let shared = Shared::new(Config::default(), PathBuf::new(), vec![monitor("A", true)]);
+        let clock = ViewportId::from_hash_of("clock-test");
+        let mut root = ctx.run_ui(Default::default(), |_| {
+            ctx.show_viewport_deferred(
+                clock,
+                ViewportBuilder::default().with_title("clock"),
+                |_, _| {},
+            )
+        });
+        root.textures_delta.clear();
+        let mut input = eframe::egui::RawInput { viewport_id: clock, ..Default::default() };
+        input.viewports.insert(clock, Default::default());
+        let mut output = ctx.run_ui(input, |_| shared.repaint(&ctx));
+        output.textures_delta.clear();
+        assert_eq!(output.viewport_output.len(), 2, "Chỉ có cửa sổ quản lý và một widget");
+    }
+    #[test]
+    fn switching_screens_reuses_the_widget_window() {
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true), monitor("B", false)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            _tray: None,
+        };
+        let mut key = String::new();
+        app.shared.edit(&ctx, "clock", |c| {
+            key = c.add(config::CopyConfig { visible: true, ..Default::default() }, "Đồng hồ")
+        });
+        let primary = viewport_id("clock", &key);
+        let mut previous = None;
+        for screen in ["A", "B", "A"] {
+            app.shared
+                .edit(&ctx, "clock", |c| c.copies.get_mut(&key).unwrap().screen = screen.into());
+            let mut frame = ctx.run_ui(Default::default(), |_| app.show_widgets(&ctx));
+            frame.textures_delta.clear();
+            assert_eq!(frame.viewport_output.len(), 2);
+            let current = &app.windows[&primary];
+            if let Some(old) = &previous {
+                assert!(Arc::ptr_eq(old, current));
+            }
+            previous = Some(current.clone());
+            assert_eq!(app.shared.shown_on("clock")[0].1.id, screen);
+        }
+    }
+    #[test]
+    fn countdown_start_and_stop_update_visibility() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            _tray: None,
+        };
+        app.shared.edit(&ctx, "timer", |c| {
+            c.copies
+                .entry("A".into())
+                .or_default()
+                .values
+                .insert("mode".into(), "countdown".into());
+        });
+        *lock(&app.shared.focus) = Some(("timer".into(), "A".into()));
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(940., 950.))),
+                    ..Default::default()
+                },
+                |ui| crate::manager::show(&mut app, ui),
+            );
+            frame.textures_delta.clear();
+            frame.shapes
+        };
+        for (name, expected) in [("Thêm vào hàng chờ", false), ("Bắt đầu", true), ("Tắt", false)]
+        {
+            draw(vec![]);
+            let shapes = draw(vec![]);
+            let pos = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Thiếu nút {name}"));
+            for pressed in [true, false] {
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            let shapes = draw(vec![]);
+            assert!(shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==if expected{"Đang hiện"}else{"Đang tắt"})),"{name}");
+        }
+    }
+
+    #[test]
+    fn manager_lists_items_without_screen_controls() {
+        use eframe::egui::{Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true), monitor("B", false)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            _tray: None,
+        };
+        for (id, expected) in [("clock", "Báo thức chung"), ("timer", "Bấm giờ")] {
+            let mut key = String::new();
+            app.shared.edit(&ctx, id, |c| key = c.add(Default::default(), "Kiểm tra"));
+            *lock(&app.shared.focus) = Some((id.into(), key));
+            for width in [760., 940.] {
+                let mut output = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 760.))),
+                        ..Default::default()
+                    },
+                    |ui| crate::manager::show(&mut app, ui),
+                );
+                output.textures_delta.clear();
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(labels.contains(&expected), "{labels:?}");
+                assert!(!labels.contains(&"Nhân bản"));
+                assert!(labels.contains(&"Kiểm tra 1"));
+            }
+        }
     }
 }

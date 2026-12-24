@@ -14,8 +14,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-    HWND_TOPMOST, MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowLongPtrW, SetWindowPos, WS_EX_TOOLWINDOW, WS_SYSMENU,
+    MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_SYSMENU,
 };
 use windows::core::{BOOL, PCWSTR, s, w};
 
@@ -130,6 +130,11 @@ impl Window {
         HWND(self.0 as *mut c_void)
     }
 
+    pub fn is_visible(self) -> bool {
+        // SAFETY: IsWindowVisible trả FALSE nếu HWND không còn hợp lệ.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd()).as_bool() }
+    }
+
     pub fn rect(self) -> Option<PxRect> {
         let mut r = RECT::default();
         // SAFETY: con trỏ hợp lệ; HWND cũ chỉ làm hàm trả lỗi.
@@ -142,27 +147,12 @@ impl Window {
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd(),
-                Some(HWND_TOPMOST),
+                None,
                 r.x,
                 r.y,
                 r.w,
                 r.h,
-                SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-            );
-        }
-    }
-
-    pub fn raise_topmost(self) {
-        // SAFETY: như trên.
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd(),
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
             );
         }
     }
@@ -172,9 +162,27 @@ impl Window {
         // SAFETY: HWND cũ chỉ làm hàm trả lỗi.
         unsafe {
             let style = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
-            SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
+            SetWindowLongPtrW(
+                self.hwnd(),
+                GWL_EXSTYLE,
+                style | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize,
+            );
             let style = GetWindowLongPtrW(self.hwnd(), GWL_STYLE);
             SetWindowLongPtrW(self.hwnd(), GWL_STYLE, style & !(WS_SYSMENU.0 as isize));
+        }
+    }
+
+    /// Chỉ cho phép nhận tiêu điểm khi mở trình sửa báo thức.
+    pub fn allow_keyboard(self, editing: bool) {
+        // SAFETY: chỉ đổi cờ kích hoạt của cửa sổ widget do ứng dụng tạo.
+        unsafe {
+            let style = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
+            let flag = WS_EX_NOACTIVATE.0 as isize;
+            SetWindowLongPtrW(
+                self.hwnd(),
+                GWL_EXSTYLE,
+                if editing { style & !flag } else { style | flag },
+            );
         }
     }
 
@@ -278,12 +286,52 @@ impl Instance {
     }
 }
 
+pub fn report_config_error(message: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    // SAFETY: Chuỗi kết thúc bằng NUL và tồn tại đến khi hộp thoại đóng.
+    unsafe {
+        let _ = MessageBoxW(None, PCWSTR(wide.as_ptr()), w!("TomoWidget"), MB_ICONERROR);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const UPPER: PxRect = PxRect { x: 1, y: -1080, w: 1920, h: 1080 };
 
+    #[test]
+    fn floating_window_does_not_activate_on_click() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+        };
+        // SAFETY: cửa sổ thử nghiệm ẩn chỉ tồn tại trên luồng tạo nó.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("TomoWidget test"),
+                WS_POPUP,
+                0,
+                0,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let window = Window(hwnd.0 as isize);
+            window.make_tool_window();
+            window.set_rect(PxRect { x: 2, y: 2, w: 50, h: 50 });
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            DestroyWindow(hwnd).unwrap();
+            assert_ne!(style & WS_EX_NOACTIVATE.0, 0);
+            assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
+        }
+    }
     #[test]
     fn clamps_into_monitor_with_negative_origin() {
         let r = PxRect { x: 1900, y: -40, w: 200, h: 80 }.clamped_into(UPPER);

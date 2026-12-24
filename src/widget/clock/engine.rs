@@ -82,11 +82,53 @@ impl Alarm {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Countdown {
+    #[serde(default)]
+    pub phase: Phase,
     pub name: String,
     pub start: DateTime,
     pub target: DateTime,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Ready,
+    #[default]
+    Running,
+    Done,
+}
+impl Countdown {
+    pub fn start_again(&mut self, now: Now) {
+        let duration = self.start.duration_until(self.target);
+        if let Ok(end) = now.local.checked_add(duration) {
+            self.start = now.local;
+            self.target = end;
+            self.phase = Phase::Running;
+        }
+    }
+    pub fn left(&self, now: Now) -> i64 {
+        match self.phase {
+            Phase::Done => 0,
+            Phase::Ready => millis_between(self.start, self.target),
+            Phase::Running => millis_between(now.local, self.target).max(0),
+        }
+    }
+    pub fn fraction(&self, now: Now) -> f32 {
+        (self.left(now) as f32 / millis_between(self.start, self.target).max(1) as f32)
+            .clamp(0., 1.)
+    }
+}
+fn read_countdowns<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Countdown>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Many(Vec<Countdown>),
+        Old(Option<Countdown>),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Many(list) => list,
+        Saved::Old(one) => one.into_iter().collect(),
+    })
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snooze {
     pub label: String,
@@ -102,12 +144,43 @@ pub struct Ring {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Engine {
+    pub stopwatch: Stopwatch,
     pub timer: Timer,
     pub alarms: Vec<Alarm>,
-    pub countdown: Option<Countdown>,
+    #[serde(alias = "countdown", deserialize_with = "read_countdowns")]
+    pub countdowns: Vec<Countdown>,
     pub snoozed: Vec<Snooze>,
     pub ringing: Vec<Ring>,
     pub missed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stopwatch {
+    pub started: Option<i64>,
+    accumulated: i64,
+}
+impl Stopwatch {
+    pub fn elapsed(&self, ms: i64) -> i64 {
+        self.accumulated + self.started.map_or(0, |start| (ms - start).max(0))
+    }
+    pub fn toggle(&mut self, ms: i64) {
+        if self.started.is_some() {
+            self.accumulated = self.elapsed(ms);
+            self.started = None;
+        } else {
+            self.started = Some(ms);
+        }
+    }
+}
+
+#[test]
+fn stopwatch_excludes_paused_time() {
+    let mut timer = Stopwatch::default();
+    timer.toggle(100);
+    timer.toggle(1100);
+    assert_eq!(timer.elapsed(5500), 1000);
+    timer.toggle(6000);
+    assert_eq!(timer.elapsed(6500), 1500);
 }
 
 /// Dòng trạng thái: nhãn, thời gian còn lại và phần còn lại (0..=1).
@@ -150,8 +223,12 @@ impl Engine {
                 a.next = if a.repeats() { a.next_after(now.local) } else { None };
             }
         }
-        if let Some(c) = self.countdown.take_if(|c| c.target <= now.local) {
-            due.push((c.name, millis_between(c.target, now.local)));
+        let mut finished = false;
+        for c in &mut self.countdowns {
+            if c.phase == Phase::Running && c.target <= now.local {
+                c.phase = Phase::Done;
+                finished = true;
+            }
         }
         self.snoozed.retain(|s| {
             let waiting = s.at > now.ms;
@@ -161,7 +238,7 @@ impl Engine {
             waiting
         });
 
-        let mut changed = !due.is_empty();
+        let mut changed = finished || !due.is_empty();
         for (label, late) in due {
             if late > MAX_LATE {
                 self.missed.push(label);
@@ -181,6 +258,13 @@ impl Engine {
         changed
     }
 
+    pub fn sounding(&self, now: Now) -> bool {
+        !self.ringing.is_empty()
+            || self.countdowns.iter().any(|c| {
+                c.phase == Phase::Done
+                    && (0..RING_LIMIT).contains(&millis_between(c.target, now.local))
+            })
+    }
     pub fn dismiss(&mut self) {
         self.ringing.clear();
         self.missed.clear();
@@ -209,10 +293,12 @@ impl Engine {
         if let Some(s) = self.snoozed.iter().min_by_key(|s| s.at) {
             return Some(of("Báo lại", s.at - now.ms, SNOOZE_MINUTES * MINUTE, false));
         }
-        self.countdown.as_ref().map(|c| {
-            let left = millis_between(now.local, c.target);
-            of(&c.name, left, millis_between(c.start, c.target), false)
-        })
+        self.countdowns.iter().filter(|c| c.phase == Phase::Running).min_by_key(|c| c.target).map(
+            |c| {
+                let left = millis_between(now.local, c.target);
+                of(&c.name, left, millis_between(c.start, c.target), false)
+            },
+        )
     }
 }
 
@@ -220,17 +306,10 @@ fn millis_between(from: DateTime, to: DateTime) -> i64 {
     i64::try_from(from.duration_until(to).as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Làm tròn lên để số cuối cùng thấy được là 00:01, rồi báo.
-pub fn format_left(ms: i64) -> String {
-    let s = (ms + 999) / 1000;
-    let (d, h, m, s) = (s / 86400, s / 3600 % 24, s / 60 % 60, s % 60);
-    match (d, h) {
-        (0, 0) => format!("{m:02}:{s:02}"),
-        (0, _) => format!("{h}:{m:02}:{s:02}"),
-        _ => format!("{d} ngày {h:02}:{m:02}:{s:02}"),
-    }
+pub fn duration_text(ms: i64) -> String {
+    let sec = (ms.max(0) + 999) / 1000;
+    format!("{:02}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,22 +422,58 @@ mod tests {
     #[test]
     fn countdown_fires_once_at_target() {
         let countdown = Countdown {
+            phase: Phase::Running,
             name: "Giáng sinh".into(),
             start: at(23, 0, 0, 0).local,
             target: at(25, 0, 0, 0).local,
         };
-        let mut e = Engine { countdown: Some(countdown), ..Default::default() };
+        let mut e = Engine { countdowns: vec![countdown], ..Default::default() };
         let s = e.status(at(24, 0, 0, 0)).unwrap();
         assert!((s.fraction - 0.5).abs() < 1e-6);
-        assert_eq!(format_left(s.left), "1 ngày 00:00:00");
+        assert_eq!(duration_text(s.left), "24:00:00");
         assert!(e.tick(at(25, 0, 0, 0)));
-        assert!(e.countdown.is_none());
+        assert!(e.sounding(at(25, 0, 0, 0)));
+        assert!(!e.tick(at(25, 0, 0, 1)));
+        assert_eq!(e.countdowns[0].phase, Phase::Done);
+        e.countdowns[0].start_again(at(25, 1, 0, 0));
+        assert_eq!(e.countdowns[0].target, at(27, 1, 0, 0).local);
+        assert!(!e.sounding(at(25, 1, 0, 1)));
     }
 
     #[test]
+    fn multiple_events_keep_names_and_restart_independently() {
+        let start = at(23, 10, 0, 0);
+        let c = Countdown {
+            name: "Trà".into(),
+            start: start.local,
+            target: at(23, 10, 0, 5).local,
+            phase: Phase::Running,
+        };
+        let mut saved = serde_json::to_value(&c).unwrap();
+        saved.as_object_mut().unwrap().remove("phase");
+        let mut e: Engine = serde_json::from_value(serde_json::json!({"countdown":saved})).unwrap();
+        e.countdowns.push(Countdown {
+            name: "Nghỉ".into(),
+            target: at(23, 10, 0, 10).local,
+            ..c.clone()
+        });
+        e.countdowns.push(Countdown { phase: Phase::Ready, ..c });
+        let now = at(23, 10, 0, 6);
+        assert!(e.tick(now));
+        assert_eq!(e.countdowns[0].name, "Trà");
+        assert_eq!(e.countdowns[0].phase, Phase::Done);
+        assert_eq!(e.countdowns[1].left(now), 4000);
+        assert_eq!(e.countdowns[2].left(now), 5000);
+        assert!(e.sounding(now));
+        e.countdowns[0].start_again(now);
+        assert_eq!(e.countdowns[0].left(now), 5000);
+        assert!(!e.sounding(now));
+        assert_eq!(e, serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap());
+    }
+    #[test]
     fn formats_round_up() {
-        assert_eq!(format_left(1), "00:01");
-        assert_eq!(format_left(299_001), "05:00");
-        assert_eq!(format_left(3_661_000), "1:01:01");
+        assert_eq!(duration_text(1), "00:00:01");
+        assert_eq!(duration_text(299_001), "00:05:00");
+        assert_eq!(duration_text(3_661_000), "01:01:01");
     }
 }

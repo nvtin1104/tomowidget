@@ -150,14 +150,12 @@ pub fn segmented(
     accent: Color32,
 ) -> Option<String> {
     let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (value, label) in options {
-            if chip(ui, label, value == current, accent).clicked() {
-                picked = Some(value.clone());
-            }
+    ui.spacing_mut().item_spacing.x = 4.;
+    for (value, label) in options.iter().rev() {
+        if chip(ui, label, value == current, accent).clicked() {
+            picked = Some(value.clone());
         }
-    });
+    }
     picked
 }
 

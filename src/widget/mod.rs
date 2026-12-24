@@ -69,13 +69,32 @@ impl SettingGroup {
 /// Nhóm cài đặt mà app cung cấp sẵn cho mọi widget.
 pub fn window_settings() -> SettingGroup {
     SettingGroup::new(
-        "Cửa sổ",
+        "Hiển thị",
         vec![
             SettingField::new(
                 "window.opacity",
                 "Độ mờ nền",
-                FieldKind::Slider { min: 0.65, max: 0.80, step: 0.01, percent: true },
+                FieldKind::Slider { min: 0.0, max: 1.0, step: 0.01, percent: true },
                 0.72,
+            ),
+            SettingField::new(
+                "window.background",
+                "Màu nền",
+                FieldKind::Color(vec!["#0D0F14".into(), "#183239".into(), "#27203B".into()]),
+                "#0D0F14",
+            ),
+            SettingField::new("window.border", "Hiện viền", FieldKind::Toggle, true),
+            SettingField::new(
+                "window.edge",
+                "Màu viền",
+                FieldKind::Color(vec!["#FFFFFF".into(), "#5EEAD4".into(), "#F59E0B".into()]),
+                "#FFFFFF",
+            ),
+            SettingField::new(
+                "window.radius",
+                "Bo góc",
+                FieldKind::Slider { min: 0., max: 40., step: 1., percent: false },
+                8.,
             ),
             SettingField::new("window.blur", "Làm mờ hậu cảnh", FieldKind::Toggle, true),
             SettingField::new("window.lock", "Khóa vị trí", FieldKind::Toggle, false),
@@ -85,7 +104,7 @@ pub fn window_settings() -> SettingGroup {
 
 pub fn all_settings(widget: &dyn Widget) -> Vec<SettingGroup> {
     let mut groups = widget.settings();
-    groups.push(window_settings());
+    groups.insert(0, window_settings());
     groups
 }
 
@@ -94,6 +113,11 @@ pub fn all_settings(widget: &dyn Widget) -> Vec<SettingGroup> {
 pub struct Values(BTreeMap<String, Value>);
 
 impl Values {
+    pub fn limit_scale(&mut self, max: f32) {
+        if self.f32("scale") > max {
+            self.0.insert("scale".into(), max.into());
+        }
+    }
     pub fn resolve(groups: &[SettingGroup], stored: &BTreeMap<String, Value>) -> Self {
         Self(
             groups
@@ -149,12 +173,15 @@ impl SettingField {
 #[derive(Clone, Debug)]
 pub enum Action {
     OpenSettings,
+    HideCopy,
+    SwitchMode,
     /// Dữ liệu riêng của widget đã đổi, cần lưu.
     StateChanged,
 }
 
 pub struct Cx<'a> {
     pub values: &'a Values,
+    pub editing: bool,
     /// Bản xem trước trong app quản lý: chỉ vẽ, không nhận thao tác.
     pub preview: bool,
     pub actions: Vec<Action>,
@@ -174,19 +201,33 @@ pub struct Tick {
 }
 
 pub trait Widget: Send + Sync {
+    fn spawn(&self) -> Arc<dyn Widget>;
     fn manifest(&self) -> Manifest;
     fn settings(&self) -> Vec<SettingGroup>;
     fn load_state(&self, state: &Value);
     fn save_state(&self) -> Value;
     /// Chạy ở luồng nền vài lần mỗi giây, kể cả khi không có gì được vẽ.
     fn tick(&self, values: &Values) -> Tick;
+    fn display_settings(&self, _values: &Values) -> Vec<SettingGroup> {
+        self.settings()
+    }
+    fn has_countdowns(&self) -> bool {
+        false
+    }
+    fn pause_mode(&self) {}
+    fn controls(&self, _ui: &mut Ui, _values: &Values) -> bool {
+        false
+    }
     /// Vẽ vào toàn bộ `ui` và trả về kích thước cửa sổ mong muốn (điểm logic).
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2;
 }
 
 /// Danh sách widget đi kèm app.
 pub fn registry() -> Vec<Arc<dyn Widget>> {
-    vec![Arc::new(clock::Clock::default())]
+    [("timer", "Bộ đếm"), ("clock", "Đồng hồ")]
+        .into_iter()
+        .map(|(id, name)| Arc::new(clock::Clock::new(id, name)) as Arc<dyn Widget>)
+        .collect()
 }
 
 #[cfg(test)]
