@@ -1,0 +1,25 @@
+Copyright (c) 2026 nvtin1104. All rights reserved.
+
+TomoWidget, including its source code, documentation, logo and compiled
+binaries (the "Software"), is proprietary. The source code is published for
+viewing only.
+
+Without prior written permission from the copyright holder, you may not copy,
+modify, merge, publish, distribute, sublicense or sell the Software or any part
+of it, or create derivative works from it. No license is granted by implication
+or otherwise. This does not limit rights you have under applicable law or under
+the GitHub Terms of Service for content hosted in a public repository.
+
+Third-party material is not covered by this notice and stays under its own
+terms:
+
+- Rust crates and fonts listed as dependencies in Cargo.toml and Cargo.lock.
+- The product logos in assets/logos, which are trademarks of Anthropic, OpenAI
+  and Google. See assets/logos/README.md.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

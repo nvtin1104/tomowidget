@@ -2,7 +2,11 @@
 name = "tomowidget"
 version = "0.1.0"
 edition = "2024"
-description = "Bộ widget desktop cho Windows, viết bằng Rust và egui"
+description = "Desktop widgets for Windows"
+authors = ["nvtin1104"]
+repository = "https://github.com/nvtin1104/tomowidget"
+license-file = "LICENSE"
+publish = false
 
 [dependencies]
 auto-launch = "0.6.1"

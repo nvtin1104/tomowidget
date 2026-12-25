@@ -12,7 +12,12 @@ fn main() {
     }
     let path = std::path::Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("logo.ico");
     std::fs::write(&path, ico(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
-    winresource::WindowsResource::new().set_icon(path.to_str().unwrap()).compile().unwrap();
+    winresource::WindowsResource::new()
+        .set_icon(path.to_str().unwrap())
+        .set("ProductName", "TomoWidget")
+        .set("LegalCopyright", "Copyright © 2026 nvtin1104. All rights reserved.")
+        .compile()
+        .unwrap();
 }
 
 /// Tệp ICO gồm các ảnh BMP 32 bit.
