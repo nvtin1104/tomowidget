@@ -589,7 +589,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
         // Add-on đứng ngay sau mẫu giao diện, còn nội dung cần xem thì đứng trước phần hình thức.
-        let first = |key: &str| ADDONS.contains(&key) || ["tool", "wave", "lyrics"].contains(&key);
+        let first =
+            |key: &str| ADDONS.contains(&key) || ["tool", "show", "wave", "lyrics"].contains(&key);
         let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()
@@ -803,8 +804,12 @@ fn relevant(key: &str, v: &Values) -> bool {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
             !(round || chosen(v, "pet") || chosen(v, "shape"))
         }
-        _ if key.starts_with("wave_") => v.bool("wave"),
-        _ if key.starts_with("lyrics_") => v.bool("lyrics"),
+        // Chọn chỉ hiện sóng hoặc chỉ hiện lời thì các công tắc này không còn tác dụng.
+        "wave" | "lyrics" | "controls" | "cover" | "times" => v.str("show") == "all",
+        "cover_motion" => v.str("show") == "all" && v.bool("cover"),
+        "wave_color" | "wave_rest" if v.str("wave_tint") == "cover" => false,
+        _ if key.starts_with("wave_") => v.bool("wave") || v.str("show") == "wave",
+        _ if key.starts_with("lyrics_") => v.bool("lyrics") || v.str("show") == "lyrics",
         "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
         "shape_eyes" => chosen(v, "shape"),
         "window.edge" => v.bool("window.border"),

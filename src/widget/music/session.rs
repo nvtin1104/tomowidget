@@ -2,7 +2,7 @@
 //!
 //! Một luồng riêng lo việc này cho cả app, vì lời gọi tới app khác có thể treo.
 
-use eframe::egui::ColorImage;
+use eframe::egui::{Color32, ColorImage, ecolor::Hsva};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -55,10 +55,17 @@ pub struct Track {
     pub album: String,
 }
 
+/// Ảnh bìa vuông đã thu nhỏ.
+pub struct Cover {
+    pub image: Arc<ColorImage>,
+    /// Màu nổi nhất trong ảnh.
+    pub color: Color32,
+}
+
 #[derive(Clone)]
 pub struct Playing {
     pub track: Track,
-    pub cover: Option<Arc<ColorImage>>,
+    pub cover: Option<Arc<Cover>>,
     pub playing: bool,
     pub can_toggle: bool,
     pub can_next: bool,
@@ -217,7 +224,7 @@ type Mark = (f64, Option<SystemTime>);
 struct Memory {
     session: Option<Session>,
     track: Track,
-    cover: Option<Arc<ColorImage>>,
+    cover: Option<Arc<Cover>>,
     /// Lúc bài này xuất hiện.
     since: Option<Instant>,
     cover_bytes: Vec<u8>,
@@ -369,7 +376,10 @@ impl Memory {
         if bytes.is_empty() || bytes == self.cover_bytes {
             return;
         }
-        self.cover = decode(&bytes).map(Arc::new);
+        self.cover = decode(&bytes).map(|image| {
+            let color = main_color(&image);
+            Arc::new(Cover { image: Arc::new(image), color })
+        });
         self.cover_bytes = bytes;
     }
 }
@@ -399,6 +409,33 @@ fn decode(bytes: &[u8]) -> Option<ColorImage> {
     let square = square.to_rgba8();
     let size = [square.width() as usize, square.height() as usize];
     Some(ColorImage::from_rgba_unmultiplied(size, &square))
+}
+
+/// Màu nổi nhất: gom điểm ảnh theo sắc, điểm càng tươi và sáng càng nặng. Ảnh xám cho màu xám.
+fn main_color(image: &ColorImage) -> Color32 {
+    const HUES: usize = 12;
+    // Mỗi nhóm: tổng trọng số và tổng màu đã nhân trọng số.
+    let mut groups = [[0_f32; 4]; HUES + 1];
+    for p in image.pixels() {
+        let hsv = Hsva::from(*p);
+        let vivid = hsv.s * hsv.v;
+        let (group, weight) = if vivid > 0.15 {
+            ((hsv.h * HUES as f32) as usize % HUES, vivid * vivid)
+        } else {
+            // Vùng xám chỉ thắng khi gần như không có màu nào.
+            (HUES, 0.0005 + 0.002 * hsv.v)
+        };
+        let color = [1., p.r().into(), p.g().into(), p.b().into()];
+        for (sum, part) in groups[group].iter_mut().zip(color) {
+            *sum += part * weight;
+        }
+    }
+    let [weight, r, g, b] = groups.into_iter().max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+    if weight <= 0. {
+        return Color32::GRAY;
+    }
+    let [r, g, b] = [r, g, b].map(|sum| (sum / weight).round() as u8);
+    Color32::from_rgb(r, g, b)
 }
 
 fn seconds(span: impl TryInto<Duration>) -> f64 {
@@ -496,6 +533,18 @@ pub mod tests {
         assert!(decode(b"hong").is_none());
     }
 
+    #[test]
+    fn the_most_vivid_color_wins() {
+        let picture = |parts: &[(usize, Color32)]| {
+            let pixels: Vec<_> = parts.iter().flat_map(|(n, c)| vec![*c; *n]).collect();
+            main_color(&ColorImage::new([pixels.len(), 1], pixels))
+        };
+        let (red, gray) = (Color32::from_rgb(220, 30, 40), Color32::from_gray(120));
+        assert_eq!(picture(&[(80, gray), (15, red), (5, Color32::BLUE)]), red);
+        assert_eq!(picture(&[(10, gray)]), gray);
+        assert_eq!(picture(&[]), Color32::GRAY);
+    }
+
     /// Tạm dừng, phát lại và tua bài đang mở: `cargo test real_control -- --ignored --nocapture`
     #[test]
     #[ignore = "điều khiển trình phát thật trên máy"]
@@ -533,7 +582,7 @@ pub mod tests {
                     p.length,
                     p.can_seek,
                     p.can_next,
-                    p.cover.map(|c| c.resolution())
+                    p.cover.map(|c| (c.image.resolution(), c.color))
                 ),
                 None => println!("không có bài nào"),
             }

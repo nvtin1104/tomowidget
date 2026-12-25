@@ -1274,7 +1274,7 @@ mod tests {
             lang: Lang::Vi,
         };
         for (id, expected) in
-            [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại"), ("music", "Sóng nhạc")]
+            [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại"), ("music", "Nội dung")]
         {
             let mut key = String::new();
             app.shared.edit(&ctx, id, |c| key = c.add(Default::default(), "Kiểm tra"));

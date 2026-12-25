@@ -76,7 +76,13 @@ Hiện và điều khiển bài đang phát trong app khác, chẳng hạn Spoti
 
 - **Sóng nhạc** nhảy theo âm thanh thật và cũng là thanh tua: bấm hoặc kéo để đổi chỗ đang phát. Chọn kiểu cột, cột đối xứng, đường sóng hoặc chấm, rồi chỉnh số cột, chiều cao, độ nhạy, độ mượt và màu.
 - **Lời bài hát** chạy theo nhạc; bấm vào một câu để tua tới đó. Lời không có mốc thời gian thì cuộn bằng chuột. Nếu lời đi chậm hay nhanh hơn nhạc, chỉnh **Hiện lời sớm hơn**.
+- **Màu sóng** tự chọn, hoặc **Theo ảnh bìa** để lấy màu nổi nhất của ảnh.
+- **Ảnh bìa** đứng yên, hoặc là đĩa tròn xoay khi nhạc đang phát.
+- **Hiển thị** chọn đầy đủ, chỉ sóng hoặc chỉ lời.
+- **Nút điều khiển** luôn hiện, hoặc chỉ hiện khi di chuột vào. Ở kiểu chỉ sóng và chỉ lời, nút luôn chỉ hiện khi di chuột.
 - Bốn mẫu có sẵn: Mặc định, Gọn, Karaoke và Sóng lớn.
+
+Bài không có lời thì phần lời tự ẩn và khung thu lại. Nếu đang chọn chỉ lời, widget còn một dòng tên bài.
 
 Nút nào app đang phát không hỗ trợ thì bị mờ. Sóng lấy từ toàn bộ âm thanh ra loa, nên tiếng của app khác cũng làm sóng nhảy. Mẫu âm chỉ nằm trong bộ nhớ, và việc thu dừng khi nhạc tạm dừng hoặc widget bị ẩn.
 
