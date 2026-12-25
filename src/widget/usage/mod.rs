@@ -1,8 +1,11 @@
-//! Widget theo dõi token của các công cụ lập trình bằng AI.
+//! Theo dõi các công cụ lập trình bằng AI: widget token ở đây, widget hạn mức ở [`limits`].
 
+mod antigravity;
 mod claude;
+mod cli;
 mod codex;
-mod databases;
+pub mod limits;
+pub mod setup;
 mod source;
 
 use super::clock::settings::{color, slider, toggle};
@@ -10,33 +13,31 @@ use super::{Cx, Manifest, SettingField, SettingGroup, Tick, Values, Widget};
 use super::{settings_button, truncated};
 use crate::i18n::{self, Lang, t, tf};
 use crate::theme;
-use eframe::egui::{Align2, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use jiff::civil::Date;
-use jiff::{Timestamp, ToSpan, ZonedDateTime};
+use jiff::{ToSpan, ZonedDateTime};
 use serde_json::Value;
-use source::{Entry, Limit, Snapshot, Status};
+use source::{Entry, Snapshot, Status};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub use source::Tool;
 
 const PAD: Vec2 = vec2(16., 14.);
 /// Bề rộng phần nội dung ở tỉ lệ 1; số dài hơn thì khung nới ra.
-const WIDTH: f32 = 212.;
+const WIDTH: f32 = 248.;
+/// Chiều cao cột cao nhất của biểu đồ ở tỉ lệ 1.
+const CHART: f32 = 56.;
 
-/// Những gì làm widget phải vẽ lại: công cụ, phiên bản dữ liệu, ngày, số hạn mức đã đặt lại.
-type Seen = (Tool, u64, Date, usize);
+/// Những gì làm widget phải vẽ lại: công cụ, phiên bản dữ liệu, ngày.
+type Seen = (Tool, u64, Date);
 
 #[derive(Default)]
 pub struct Usage {
     seen: Mutex<Option<Seen>>,
 }
 
-pub fn tools() -> [(&'static str, &'static str); 4] {
+pub fn tools() -> [(&'static str, &'static str); 3] {
     Tool::ALL.map(|tool| (tool.id(), tool.name()))
-}
-
-pub fn periods() -> [(&'static str, &'static str); 3] {
-    [("today", t("Hôm nay")), ("week", t("7 ngày")), ("month", t("30 ngày"))]
 }
 
 impl Widget for Usage {
@@ -54,15 +55,16 @@ impl Widget for Usage {
     }
 
     fn settings(&self) -> Vec<SettingGroup> {
+        let periods = [("week", t("7 ngày")), ("month", t("30 ngày"))];
         vec![
             SettingGroup::new(
                 t("Số liệu"),
                 vec![
                     SettingField::choice("tool", t("Công cụ"), &tools()),
-                    SettingField::choice("period", t("Khoảng thời gian"), &periods()),
-                    toggle("cache", t("Tính cả token đọc từ cache"), false),
+                    SettingField::choice("period", t("Khoảng thời gian"), &periods),
+                    toggle("chart", t("Hiện biểu đồ theo ngày"), true),
                     toggle("details", t("Hiện chi tiết"), true),
-                    toggle("limits", t("Hiện hạn mức"), true),
+                    toggle("cache", t("Tính cả token đọc từ cache"), false),
                 ],
             ),
             SettingGroup::new(
@@ -86,11 +88,8 @@ impl Widget for Usage {
 
     fn tick(&self, values: &Values) -> Tick {
         let tool = Tool::from_id(values.str("tool"));
-        let (data, version) = source::watch(tool);
-        let now = ZonedDateTime::now();
-        let second = now.timestamp().as_second();
-        let reset = data.limits.iter().filter(|l| l.resets_at <= second).count();
-        let new = Some((tool, version, now.date(), reset));
+        let (_, version) = source::watch(tool);
+        let new = Some((tool, version, ZonedDateTime::now().date()));
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         Tick { changed: std::mem::replace(&mut *seen, new) != new, sound: None }
     }
@@ -113,24 +112,26 @@ impl Widget for Usage {
 
 // ---------------------------------------------------------------- số liệu
 
-/// Nửa đêm đầu tiên của khoảng thời gian, tính cả hôm nay.
-fn start(period: &str, now: &ZonedDateTime) -> i64 {
-    let back = match period {
-        "week" => 6,
-        "month" => 29,
-        _ => 0,
-    };
-    let day = now.date().saturating_sub(back.days());
-    day.to_zoned_datetime(now.time_zone().clone()).map_or(0, |z| z.timestamp().as_second())
+/// Các ngày của khoảng thời gian, cũ trước, ngày cuối là hôm nay.
+fn days(period: &str, now: &ZonedDateTime) -> Vec<Date> {
+    let count = if period == "month" { 30 } else { 7 };
+    (0..count).rev().map(|back| now.date().saturating_sub(back.days())).collect()
 }
 
-fn sum(entries: &[Entry], from: i64) -> Entry {
-    let mut all = Entry::default();
-    for e in entries.iter().filter(|e| e.at >= from) {
-        all.input += e.input;
-        all.output += e.output;
-        all.cache_read += e.cache_read;
-        all.cache_write += e.cache_write;
+/// Cộng các lượt gọi vào từng ngày theo giờ địa phương.
+fn by_day(entries: &[Entry], days: &[Date], now: &ZonedDateTime) -> Vec<Entry> {
+    let start = |day: &Date| {
+        let at = day.to_zoned_datetime(now.time_zone().clone());
+        at.map_or(i64::MAX, |z| z.timestamp().as_second())
+    };
+    let starts: Vec<_> = days.iter().map(start).collect();
+    let mut all = vec![Entry::default(); days.len()];
+    for e in entries {
+        let Some(i) = starts.partition_point(|s| *s <= e.at).checked_sub(1) else { continue };
+        all[i].input += e.input;
+        all[i].output += e.output;
+        all[i].cache_read += e.cache_read;
+        all[i].cache_write += e.cache_write;
     }
     all
 }
@@ -153,79 +154,55 @@ fn compact(n: u64) -> String {
     text + ["K", "M", "B", "T"][unit]
 }
 
-struct Bar {
-    label: String,
-    note: String,
-    used: f32,
-}
-
-fn bar(limit: &Limit, now: &ZonedDateTime) -> Bar {
-    let label = match limit.minutes {
-        10080 => t("Tuần").to_owned(),
-        m if m % 1440 == 0 => tf("{} ngày", m / 1440),
-        m if m % 60 == 0 => tf("{} giờ", m / 60),
-        m => tf("{} phút", m),
-    };
-    // Số đã lưu là của cửa sổ trước, sang cửa sổ mới thì chưa dùng gì.
-    if limit.resets_at <= now.timestamp().as_second() {
-        return Bar { label, note: format!("0% · {}", t("đã đặt lại")), used: 0. };
-    }
-    let at = Timestamp::from_second(limit.resets_at)
-        .unwrap_or_default()
-        .to_zoned_datetime(now.time_zone().clone())
-        .datetime();
-    let when = if at.date() == now.date() {
-        format!("{:02}:{:02}", at.hour(), at.minute())
-    } else {
-        i18n::date("short", at)
-    };
-    let note = format!("{:.0}% · {}", limit.used, tf("đặt lại {}", when));
-    Bar { label, note, used: (limit.used / 100.).clamp(0., 1.) }
-}
-
 /// Nội dung đã sẵn sàng để vẽ.
 struct View {
     title: &'static str,
-    /// Số chính và lời chú, hoặc lời báo khi chưa có số.
+    /// Tổng và lời chú, hoặc lời báo khi chưa có số.
     main: Result<(String, String), &'static str>,
     details: Option<String>,
-    bars: Vec<Bar>,
+    /// Từng ngày trong biểu đồ và số token của ngày đó.
+    chart: Vec<(Date, u64)>,
 }
 
 impl View {
     fn read(v: &Values) -> Self {
         let tool = Tool::from_id(v.str("tool"));
-        Self::new(tool, &source::snapshot(tool), v, &ZonedDateTime::now())
+        Self::new(tool, &source::watch(tool).0, v, &ZonedDateTime::now())
     }
 
     fn new(tool: Tool, data: &Snapshot, v: &Values, now: &ZonedDateTime) -> Self {
-        let mut view = Self { title: tool.name(), main: Err(""), details: None, bars: vec![] };
+        let mut view = Self { title: tool.name(), main: Err(""), details: None, chart: vec![] };
         view.main = match data.status {
             Status::Loading => Err(t("Đang đọc dữ liệu…")),
             Status::Missing => Err(t("Không tìm thấy dữ liệu trên máy này")),
             Status::Broken => Err(t("Không đọc được dữ liệu của phiên bản này")),
             Status::Ready => {
                 let period = v.str("period");
-                let all = sum(&data.entries, start(period, now));
-                let read = if v.bool("cache") { all.cache_read } else { 0 };
-                let caption = match period {
-                    "week" => t("token trong 7 ngày"),
-                    "month" => t("token trong 30 ngày"),
-                    _ => t("token hôm nay"),
+                let days = days(period, now);
+                let used = by_day(&data.entries, &days, now);
+                let count = |e: &Entry| {
+                    let read = if v.bool("cache") { e.cache_read } else { 0 };
+                    e.input + e.cache_write + e.output + read
                 };
+                let caption = match period {
+                    "month" => t("token trong 30 ngày"),
+                    _ => t("token trong 7 ngày"),
+                };
+                let sum = |f: fn(&Entry) -> u64| compact(used.iter().map(f).sum());
                 view.details = v.bool("details").then(|| {
                     // Ghi cache cũng là token gửi vào, chỉ khác cách tính tiền.
                     [
-                        tf("Vào {}", compact(all.input + all.cache_write)),
-                        tf("Ra {}", compact(all.output)),
-                        tf("Cache {}", compact(all.cache_read)),
+                        tf("Vào {}", sum(|e| e.input + e.cache_write)),
+                        tf("Ra {}", sum(|e| e.output)),
+                        tf("Cache {}", sum(|e| e.cache_read)),
                     ]
                     .join("  ·  ")
                 });
-                if v.bool("limits") {
-                    view.bars = data.limits.iter().map(|l| bar(l, now)).collect();
+                let total = used.iter().map(count).sum();
+                if v.bool("chart") {
+                    view.chart = days.into_iter().zip(used.iter().map(count)).collect();
                 }
-                Ok((compact(all.input + all.cache_write + all.output + read), caption.into()))
+                Ok((compact(total), caption.into()))
             }
         };
         view
@@ -244,11 +221,6 @@ impl View {
             (p.layout_no_wrap(number.clone(), font, digits), line(caption, 12., label))
         });
         let details = self.details.as_ref().map(|d| line(d, 11.5, label));
-        let bars: Vec<_> = self
-            .bars
-            .iter()
-            .map(|b| (line(&b.label, 11.5, digits), line(&b.note, 11.5, label), b.used))
-            .collect();
 
         let gap = 7. * s;
         let mut width = WIDTH * s;
@@ -256,9 +228,6 @@ impl View {
             width = width.max(number.size().x + gap + caption.size().x);
         }
         width = width.max(details.as_ref().map_or(0., |d| d.size().x));
-        for (left, right, _) in &bars {
-            width = width.max(left.size().x + 2. * gap + right.size().x);
-        }
 
         let pad = PAD * s;
         let at = origin.unwrap_or_default() + pad;
@@ -304,25 +273,55 @@ impl View {
             }
             y += height;
         }
-        for (left, right, used) in bars {
-            y += 9. * s;
-            let height = left.size().y;
-            let track = Rect::from_min_size(pos2(at.x, y + height + 4. * s), vec2(width, 4. * s));
+        if !self.chart.is_empty() {
+            y += 10. * s;
+            let area = Rect::from_min_size(pos2(at.x, y), vec2(width, (CHART + 32.) * s));
             if draw {
-                let end = at.x + width - right.size().x;
-                p.galley(pos2(at.x, y), left, digits);
-                p.galley(pos2(end, y), right, label);
-                let round = track.height() / 2.;
-                p.rect_filled(track, round, theme::tint(accent, 0.18));
-                if used > 0. {
-                    let mut fill = track;
-                    fill.set_width((width * used).max(track.height()));
-                    p.rect_filled(fill, round, accent);
-                }
+                self.draw_chart(p, area, s, [digits, label, accent]);
             }
-            y = track.bottom();
+            y = area.bottom();
         }
         vec2(width, y - at.y) + pad * 2.
+    }
+
+    /// Mỗi ngày một cột, hôm nay đậm nhất. Đủ chỗ thì ghi số trên từng cột.
+    fn draw_chart(&self, p: &Painter, area: Rect, s: f32, colors: [Color32; 3]) {
+        let [digits, label, accent] = colors;
+        let week = self.chart.len() <= 7;
+        let most = self.chart.iter().map(|(_, n)| *n).max().unwrap_or(0).max(1);
+        let step = area.width() / self.chart.len() as f32;
+        let wide = step * if week { 0.62 } else { 0.7 };
+        let base = area.bottom() - 16. * s;
+        let last = self.chart.len() - 1;
+        for (i, (day, n)) in self.chart.iter().enumerate() {
+            let x = area.left() + step * (i as f32 + 0.5);
+            let height = (CHART * s * (*n as f64 / most as f64) as f32).max(2. * s);
+            let bar =
+                Rect::from_min_max(pos2(x - wide / 2., base - height), pos2(x + wide / 2., base));
+            let strength = match (i == last, *n) {
+                (_, 0) => 0.18,
+                (true, _) => 1.,
+                (false, _) => 0.45,
+            };
+            p.rect_filled(bar, (wide * 0.25).min(3. * s), theme::tint(accent, strength));
+            if week {
+                let color = if i == last { digits } else { label };
+                let font = theme::body(9.5 * s);
+                if *n > 0 {
+                    let top = pos2(x, bar.top() - 2. * s);
+                    theme::text(p, top, Align2::CENTER_BOTTOM, &compact(*n), font.clone(), color);
+                }
+                let name = t(super::clock::DAYS[day.weekday().to_monday_zero_offset() as usize]);
+                theme::text(p, pos2(x, area.bottom()), Align2::CENTER_BOTTOM, name, font, color);
+            }
+        }
+        if !week {
+            let font = theme::body(10. * s);
+            let first = i18n::date("short", self.chart[0].0.at(0, 0, 0, 0));
+            theme::text(p, area.left_bottom(), Align2::LEFT_BOTTOM, &first, font.clone(), label);
+            let today = tf("Hôm nay {}", compact(self.chart[last].1));
+            theme::text(p, area.right_bottom(), Align2::RIGHT_BOTTOM, &today, font, digits);
+        }
     }
 }
 
@@ -330,21 +329,13 @@ impl View {
 pub fn thumbnail(ui: &Ui, area: Rect) {
     let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     let c = area.center();
-    let font = theme::digits("bahnschrift", 34.);
-    theme::text(
-        &p,
-        c - vec2(0., 12.),
-        Align2::CENTER_CENTER,
-        &compact(3_200_000),
-        font,
-        theme::TEXT,
-    );
-    for (i, used) in [0.35, 0.7].into_iter().enumerate() {
-        let at = c + vec2(0., 18. + 11. * i as f32);
-        let track = Rect::from_center_size(at, vec2(112., 4.));
-        p.rect_filled(track, 2., theme::white(28));
-        let fill = Rect::from_min_size(track.min, vec2(track.width() * used, 4.));
-        p.rect_filled(fill, 2., theme::TEXT);
+    let at = c - vec2(0., 28.);
+    let font = theme::digits("bahnschrift", 30.);
+    theme::text(&p, at, Align2::CENTER_CENTER, &compact(3_200_000), font, theme::TEXT);
+    for (i, height) in [16., 27., 11., 34., 22., 40., 30.].into_iter().enumerate() {
+        let x = c.x + (i as f32 - 3.) * 17.;
+        let bar = Rect::from_min_max(pos2(x - 5., c.y + 46. - height), pos2(x + 5., c.y + 46.));
+        p.rect_filled(bar, 2., if i == 6 { theme::TEXT } else { theme::white(70) });
     }
 }
 
@@ -385,26 +376,26 @@ mod tests {
     fn days_start_at_local_midnight() {
         let now = at("2026-12-25T06:30:00+07:00[Asia/Ho_Chi_Minh]");
         let midnight = at("2026-12-25T00:00:00+07:00[Asia/Ho_Chi_Minh]").timestamp().as_second();
-        assert_eq!(start("today", &now), midnight);
-        assert_eq!(start("week", &now), midnight - 6 * 86400);
-        assert_eq!(start("month", &now), midnight - 29 * 86400);
         let entry = |at, output| Entry { at, output, ..Default::default() };
-        let entries = [entry(midnight - 1, 1), entry(midnight, 10)];
-        assert_eq!(sum(&entries, start("today", &now)).output, 10);
-        assert_eq!(sum(&entries, start("week", &now)).output, 11);
-    }
-
-    #[test]
-    fn limits_drop_to_zero_after_reset() {
-        let now = at("2026-12-25T10:00:00+07:00[Asia/Ho_Chi_Minh]");
-        let second = now.timestamp().as_second();
-        let limit = |minutes, after| Limit { minutes, used: 66., resets_at: second + after };
-        let five = bar(&limit(300, 3600), &now);
-        assert_eq!((five.label.as_str(), five.note.as_str()), ("5 giờ", "66% · đặt lại 11:00"));
-        let week = bar(&limit(10080, 3 * 86400), &now);
-        assert_eq!((week.label.as_str(), week.note.as_str()), ("Tuần", "66% · đặt lại T2 28/12"));
-        let past = bar(&limit(300, 0), &now);
-        assert_eq!((past.used, past.note.as_str()), (0., "0% · đã đặt lại"));
+        let entries = [
+            entry(midnight - 6 * 86400 - 1, 1),
+            entry(midnight - 6 * 86400, 2),
+            entry(midnight - 1, 4),
+            entry(midnight, 8),
+            entry(midnight + 3600, 16),
+        ];
+        let read = |period| {
+            let days = days(period, &now);
+            by_day(&entries, &days, &now).iter().map(|e| e.output).collect::<Vec<_>>()
+        };
+        assert_eq!(read("week"), [2, 0, 0, 0, 0, 4, 24]);
+        let month = read("month");
+        assert_eq!((month.len(), month[22], month.iter().sum::<u64>()), (30, 1, 31));
+        // Ngày đổi giờ mùa chỉ dài 23 tiếng vẫn chia đúng.
+        let now = at("2026-03-09T12:00:00-04:00[America/New_York]");
+        let late = at("2026-03-08T23:30:00-04:00[America/New_York]").timestamp().as_second();
+        let used = by_day(&[entry(late, 5)], &days("week", &now), &now);
+        assert_eq!(used[5].output, 5);
     }
 
     #[test]
@@ -418,9 +409,14 @@ mod tests {
             cache_write: 3,
         };
         let mut data = Snapshot { status: Status::Ready, entries: vec![entry], limits: Vec::new() };
-        let main = |data: &Snapshot, v: &Values| View::new(Tool::Codex, data, v, &now).main;
+        let view = |data: &Snapshot, v: &Values| View::new(Tool::Codex, data, v, &now);
+        let main = |data: &Snapshot, v: &Values| view(data, v).main;
         assert_eq!(main(&data, &values(&[])).unwrap().0, "123");
         assert_eq!(main(&data, &values(&[("cache", true.into())])).unwrap().0, "823");
+        // Biểu đồ và tổng luôn khớp nhau.
+        let chart = view(&data, &values(&[("cache", true.into())])).chart;
+        assert_eq!((chart.len(), chart[6].1), (7, 823));
+        assert!(view(&data, &values(&[("chart", false.into())])).chart.is_empty());
         // Không có số thì nói lý do, không hiện 0.
         for status in [Status::Loading, Status::Missing, Status::Broken] {
             data.status = status;

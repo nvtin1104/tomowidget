@@ -298,6 +298,10 @@ pub trait Widget: Send + Sync {
     fn headroom(&self, _values: &Values) -> f32 {
         0.
     }
+    /// Còn việc phải thiết lập nên chưa hiện lên desktop được.
+    fn blocked(&self, _values: &Values) -> bool {
+        false
+    }
     /// Đang chạy, tạm dừng hoặc đã hết giờ.
     fn running(&self) -> bool {
         false
@@ -339,7 +343,10 @@ pub fn registry() -> Vec<Arc<dyn Widget>> {
     [("clock", "Đồng hồ"), ("countdown", "Đếm ngược"), ("timer", "Đếm giờ")]
         .into_iter()
         .map(|(id, name)| Arc::new(clock::Clock::new(id, name)) as Arc<dyn Widget>)
-        .chain([Arc::new(usage::Usage::default()) as Arc<dyn Widget>])
+        .chain([
+            Arc::new(usage::Usage::default()) as Arc<dyn Widget>,
+            Arc::new(usage::limits::Limits::default()),
+        ])
         .collect()
 }
 

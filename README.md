@@ -14,7 +14,7 @@ File chạy nằm ở `target/release/tomowidget.exe`. Đóng cửa sổ quản 
 
 Góc trên bên phải cửa sổ quản lý có ba nút: thu nhỏ xuống thanh tác vụ, phóng to hoặc khôi phục kích thước, và thu về khay. Bấm đúp vào thanh tiêu đề cũng phóng to hoặc khôi phục. Widget vẫn hiện khi cửa sổ quản lý được thu nhỏ.
 
-Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược, đếm giờ hoặc token AI. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
+Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược, đếm giờ, token AI hoặc hạn mức AI. Widget chưa thiết lập xong nằm ở nhóm **Cần thiết lập** và chưa bật được. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
 
 ### Báo thức chung
 
@@ -35,24 +35,36 @@ Trang tùy chỉnh của cả hai có năm **mẫu có sẵn**: Mặc định, C
 
 ### Token AI
 
-Hiện số token đã dùng của **Claude Code**, **Codex**, **Antigravity** hoặc **OpenCode** trong hôm nay, 7 ngày hoặc 30 ngày. Mỗi widget theo dõi một công cụ; thêm nhiều widget để xem nhiều công cụ. Số liệu cập nhật khoảng 10 giây một lần.
+Biểu đồ token theo ngày và tổng của **Claude Code**, **Codex** hoặc **Antigravity** trong 7 hoặc 30 ngày. Mỗi widget theo dõi một công cụ; thêm nhiều widget để xem nhiều công cụ. Số liệu cập nhật khoảng 10 giây một lần.
 
-Số chính gồm token vào, ghi cache và ra. Phần đọc lại từ cache thường lớn hơn nhiều lần nên chỉ cộng khi bật **Tính cả token đọc từ cache**.
+Tổng gồm token vào, ghi cache và ra. Phần đọc lại từ cache thường lớn hơn nhiều lần nên chỉ cộng khi bật **Tính cả token đọc từ cache**.
 
-Ứng dụng chỉ đọc tệp có sẵn trên máy, không dùng mạng, không đọc thông tin đăng nhập và không ghi vào thư mục của các công cụ:
+Token được tính từ tệp có sẵn trên máy. Ứng dụng chỉ đọc, không đọc thông tin đăng nhập và không ghi vào thư mục của các công cụ:
 
 | Công cụ | Nguồn |
 |---|---|
 | Claude Code | `~/.claude/projects`, hoặc `CLAUDE_CONFIG_DIR` |
 | Codex | `~/.codex/sessions` và `archived_sessions`, hoặc `CODEX_HOME` |
 | Antigravity | `~/.gemini/antigravity*/conversations` |
-| OpenCode | `~/.local/share/opencode/opencode.db` |
 
-- Chỉ Codex ghi hạn mức ra tệp, nên chỉ Codex có thanh hạn mức. Đó là số của lần Codex chạy gần nhất.
 - Phần dùng trên máy khác hoặc trên web không được tính. Nếu công cụ đã tự xóa nhật ký cũ thì số 30 ngày sẽ thiếu.
 - Định dạng của Antigravity không có tài liệu. Khi một công cụ đổi định dạng, widget báo không đọc được thay vì hiện số 0.
 
 Bộ đọc nằm trong `src/widget/usage/`, mỗi nguồn cài đặt trait `Reader`.
+
+### Hạn mức AI
+
+Phần đã dùng của hạn mức 5 giờ và tuần, vẽ thành hai **vòng tròn** lồng nhau (vòng trong là 5 giờ) hoặc **hai vạch** riêng. Antigravity tính riêng hai nhóm mô hình, Gemini và Claude/GPT, nên có hai cặp.
+
+Khi còn thiếu điều kiện, widget không hiện trên desktop và công tắc bị khóa. Trang tùy chỉnh liệt kê các bước còn lại, mỗi bước có nút **Chạy** để mở lệnh trong cửa sổ PowerShell riêng, và nút **Sao chép**. Làm xong thì widget tự hiện.
+
+| Công cụ | Cần có | Nguồn |
+|---|---|---|
+| Claude Code | `claude`, đã đăng nhập | yêu cầu `get_usage`, 5 phút một lần |
+| Antigravity | `agy` từ bản 1.5.22, đã đăng nhập | `agy usage --json`, 10 phút một lần |
+| Codex | đã dùng ít nhất một lần | nhật ký của lần Codex chạy gần nhất |
+
+CLI tự kết nối tới máy chủ của hãng và không gửi tin nhắn nên không tốn token; TomoWidget không đọc thông tin đăng nhập. `get_usage` còn là thử nghiệm nên bản CLI sau có thể đổi.
 
 ### Add-on
 

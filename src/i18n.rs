@@ -89,8 +89,8 @@ pub fn tf(key: &'static str, value: impl Display) -> String {
 /// Tên do app tự đặt luôn được lưu bằng tiếng Việt ("Đồng hồ 1", "Báo thức") và dịch khi hiện.
 /// Tên người dùng đặt giữ nguyên.
 pub fn name(stored: &str) -> String {
-    const DEFAULTS: [&str; 6] =
-        ["Đồng hồ", "Đếm ngược", "Đếm giờ", "Hẹn giờ", "Báo thức", "Token AI"];
+    const DEFAULTS: [&str; 7] =
+        ["Đồng hồ", "Đếm ngược", "Đếm giờ", "Hẹn giờ", "Báo thức", "Token AI", "Hạn mức AI"];
     let base = stored.trim_end_matches(|c: char| c.is_ascii_digit());
     let number = &stored[base.len()..];
     match DEFAULTS.into_iter().find(|key| *key == base.trim_end()) {

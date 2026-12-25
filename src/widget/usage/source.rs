@@ -3,7 +3,7 @@
 //! Một luồng riêng lo việc đọc cho cả app: nhật ký có thể nặng hàng trăm MB, còn luồng gọi
 //! `Widget::tick` phải rảnh để báo thức kêu đúng giờ.
 
-use super::{claude, codex, databases};
+use super::{antigravity, claude, codex};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -22,19 +22,18 @@ pub enum Tool {
     Claude,
     Codex,
     Antigravity,
-    OpenCode,
 }
 
 impl Tool {
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Antigravity, Self::OpenCode];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
 
     /// Mã lưu trong cấu hình.
     pub fn id(self) -> &'static str {
-        ["claude", "codex", "antigravity", "opencode"][self as usize]
+        ["claude", "codex", "antigravity"][self as usize]
     }
 
     pub fn name(self) -> &'static str {
-        ["Claude Code", "Codex", "Antigravity", "OpenCode"][self as usize]
+        ["Claude Code", "Codex", "Antigravity"][self as usize]
     }
 
     pub fn from_id(id: &str) -> Self {
@@ -52,11 +51,14 @@ pub struct Entry {
     pub cache_write: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Limit {
+    /// Nhóm mô hình dùng chung hạn mức này; trống nếu là của cả công cụ.
+    pub group: String,
     pub minutes: u64,
     /// Phần trăm đã dùng tại lần ghi cuối.
     pub used: f32,
+    /// 0 nếu cửa sổ chưa bắt đầu nên chưa có giờ đặt lại.
     pub resets_at: i64,
 }
 
@@ -200,10 +202,7 @@ fn reader(tool: Tool) -> Box<dyn Reader> {
             Box::new(claude::Claude::new(or_env("CLAUDE_CONFIG_DIR", ".claude").join("projects")))
         }
         Tool::Codex => Box::new(codex::Codex::new(or_env("CODEX_HOME", ".codex"))),
-        Tool::Antigravity => Box::new(databases::Antigravity::new(home.join(".gemini"))),
-        Tool::OpenCode => {
-            Box::new(databases::OpenCode::new(home.join(".local/share/opencode/opencode.db")))
-        }
+        Tool::Antigravity => Box::new(antigravity::Antigravity::new(home.join(".gemini"))),
     }
 }
 
@@ -214,7 +213,7 @@ struct Slot {
     wanted: Option<Instant>,
 }
 
-static SLOTS: LazyLock<[Mutex<Slot>; 4]> = LazyLock::new(Default::default);
+static SLOTS: LazyLock<[Mutex<Slot>; 3]> = LazyLock::new(Default::default);
 
 fn slot(tool: Tool) -> MutexGuard<'static, Slot> {
     SLOTS[tool as usize].lock().unwrap_or_else(PoisonError::into_inner)

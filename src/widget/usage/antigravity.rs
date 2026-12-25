@@ -1,4 +1,4 @@
-//! Antigravity và OpenCode lưu hội thoại trong SQLite.
+//! Antigravity lưu hội thoại trong SQLite.
 
 use super::source::{Entry, Log, Reader, files, modified};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Result};
@@ -47,76 +47,6 @@ fn permanent(e: &rusqlite::Error) -> bool {
         _ => false,
     }
 }
-
-// ---------------------------------------------------------------- OpenCode
-
-pub struct OpenCode {
-    db: PathBuf,
-    seen: Option<Stamp>,
-}
-
-impl OpenCode {
-    pub fn new(db: PathBuf) -> Self {
-        Self { db, seen: None }
-    }
-
-    fn read(&self, log: &mut Log, since: i64) -> Result<()> {
-        let c = open(&self.db)?;
-        // Lượt đang chạy hoặc bị hủy chưa có "tokens".
-        let mut query = c.prepare(
-            "SELECT id, time_created,
-                json_extract(data, '$.tokens.input'),
-                json_extract(data, '$.tokens.output'),
-                json_extract(data, '$.tokens.reasoning'),
-                json_extract(data, '$.tokens.cache.read'),
-                json_extract(data, '$.tokens.cache.write')
-            FROM session_message
-            WHERE type = 'assistant' AND time_created >= ?1
-                AND json_extract(data, '$.tokens') IS NOT NULL",
-        )?;
-        let mut rows = query.query([since * 1000])?;
-        while let Some(row) = rows.next()? {
-            let count = |i| row.get::<_, Option<i64>>(i).map(|n| n.map(|n| n.max(0) as u64));
-            let (Some(input), Some(output)) = (count(2)?, count(3)?) else {
-                log.reject();
-                continue;
-            };
-            let entry = Entry {
-                at: row.get::<_, i64>(1)? / 1000,
-                input,
-                // Phần suy luận được ghi tách khỏi phần trả lời.
-                output: output + count(4)?.unwrap_or(0),
-                cache_read: count(5)?.unwrap_or(0),
-                cache_write: count(6)?.unwrap_or(0),
-            };
-            log.add(row.get(0)?, entry);
-        }
-        Ok(())
-    }
-}
-
-impl Reader for OpenCode {
-    fn scan(&mut self, log: &mut Log, since: i64) -> bool {
-        if !self.db.is_file() {
-            return false;
-        }
-        let now = stamp(&self.db);
-        if self.seen != Some(now) {
-            match self.read(log, since) {
-                Ok(()) => self.seen = Some(now),
-                Err(e) if permanent(&e) => {
-                    // Cả bảng không đọc được, khác với một dòng lẻ bị hỏng.
-                    (0..3).for_each(|_| log.reject());
-                    self.seen = Some(now);
-                }
-                Err(_) => {}
-            }
-        }
-        true
-    }
-}
-
-// ---------------------------------------------------------------- Antigravity
 
 /// Mỗi hội thoại một tệp. Bảng `gen_metadata` chứa protobuf không có tài liệu; số trường dưới đây
 /// tìm ra bằng cách đối chiếu dữ liệu thật.
@@ -372,30 +302,19 @@ mod tests {
     }
 
     #[test]
-    fn opencode_reads_finished_replies_without_leaving_files() {
-        let dir = Temp::new("opencode");
-        let path = dir.0.join("open code #1.db");
+    fn reading_leaves_no_files_behind() {
+        let dir = Temp::new("sqlite");
+        let path = dir.0.join("hội thoại #1.db");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(
-            r#"PRAGMA journal_mode = WAL;
-            CREATE TABLE session_message (id text, type text, time_created integer, data text);
-            INSERT INTO session_message VALUES
-                ('a', 'assistant', 5000, '{"tokens":{"input":4,"output":10,"reasoning":2,"cache":{"read":7,"write":1}}}'),
-                ('b', 'assistant', 6000, '{}'),
-                ('c', 'user', 7000, '{}');"#,
+            "PRAGMA journal_mode = WAL; CREATE TABLE x (y); INSERT INTO x VALUES (7);",
         )
         .unwrap();
-        let wanted = Entry { at: 5, input: 4, output: 12, cache_read: 7, cache_write: 1 };
+        let read = || open(&path)?.query_row("SELECT y FROM x", (), |r| r.get::<_, i64>(0));
         // Đang mở: số liệu còn nằm trong WAL.
-        let read = || scan(&mut OpenCode::new(path.clone()), &mut Log::default(), 10);
-        assert_eq!(read().entries, [wanted]);
+        assert_eq!(read().unwrap(), 7);
         drop(db);
-        assert_eq!(read().entries, [wanted]);
+        assert_eq!(read().unwrap(), 7);
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
-
-        Connection::open(&path).unwrap().execute("DROP TABLE session_message", ()).unwrap();
-        assert_eq!(read().status, Status::Broken);
-        let none = OpenCode::new(dir.0.join("none.db"));
-        assert_eq!(scan(&mut { none }, &mut Log::default(), 10).status, Status::Missing);
     }
 }

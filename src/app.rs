@@ -136,12 +136,17 @@ impl Shared {
         self.widget_config(id)
             .copies
             .into_iter()
-            .filter(|(_, item)| item.visible)
+            .filter(|(key, item)| item.visible && !self.blocked(id, key))
             .filter_map(|(key, item)| {
                 let screen = all.iter().find(|m| m.id == item.screen).or(main)?;
                 Some((key, screen.clone()))
             })
             .collect()
+    }
+    /// Mục còn phải thiết lập thì không hiện, và tự hiện khi xong.
+    pub fn blocked(&self, id: &str, key: &str) -> bool {
+        let w = self.widgets.iter().find(|w| w.manifest().id == id);
+        w.is_some_and(|w| w.blocked(&self.values(&**w, key)))
     }
     pub fn set_copy(&self, ctx: &Context, id: &str, source: &str, on: bool) {
         self.edit(ctx, id, |c| {
@@ -162,7 +167,10 @@ impl Shared {
         if id == "clock" {
             return vec![String::new()];
         }
-        self.widget_config(id).copies.into_keys().collect()
+        let copies = self.widget_config(id).copies.into_iter();
+        // Hai loại này chỉ đọc số liệu để vẽ, ẩn đi thì khỏi đọc.
+        let idle = ["usage", "limits"].contains(&id);
+        copies.filter(|(_, item)| item.visible || !idle).map(|(key, _)| key).collect()
     }
     pub fn state_changed(&self, ctx: &Context) {
         self.dirty.store(true, Relaxed);
@@ -578,8 +586,10 @@ impl Host {
             .is_some_and(|c| c.screen == self.monitor.id && c.position.is_some());
         let previous = lock(&self.shared.bounds)
             .insert((id, self.source.clone()), (self.monitor.id.clone(), wanted, pinned));
-        if previous.as_ref().is_none_or(|(target, _, was_pinned)| {
-            *target != self.monitor.id || pinned != *was_pinned
+        // Đổi cỡ hoặc chỗ thì các mục chưa ghim phải xếp lại; đang kéo thì đợi thả ra.
+        let still = place.drag.is_none();
+        if previous.as_ref().is_none_or(|(target, rect, was_pinned)| {
+            *target != self.monitor.id || pinned != *was_pinned || (still && *rect != wanted)
         }) {
             self.shared.repaint(&ctx);
         }
@@ -706,7 +716,8 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
     }
     cx.pointer = ui.input(|i| i.pointer.latest_pos());
     let next = w.ui(&mut child, &mut cx);
-    if next != size {
+    // Vị trí khung phụ thuộc cỡ, nên sai số làm tròn có thể khiến hai lần vẽ không bao giờ bằng nhau.
+    if (next - size).abs().max_elem() > 0.01 {
         ui.data_mut(|d| d.insert_temp(key, next));
         ui.ctx().request_repaint();
     }
@@ -889,7 +900,7 @@ mod tests {
             let mut frame = ctx.run_ui(
                 RawInput {
                     events,
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 620.))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 900.))),
                     ..Default::default()
                 },
                 |ui| crate::manager::show(&mut app, ui),
@@ -919,9 +930,15 @@ mod tests {
             ("Đếm ngược", "Theo thời lượng"),
             ("Xóa", "Xác nhận xóa"),
             ("Xác nhận xóa", "Mặt đồng hồ"),
-            ("Thêm widget", "Theo dõi token của Claude Code, Codex và công cụ khác."),
-            ("Token AI", "Khoảng thời gian"),
-            ("OpenCode", "Token AI 1"),
+            ("Thêm widget", "Biểu đồ token theo ngày của Claude Code, Codex và Antigravity."),
+            ("Token AI", "Công cụ"),
+            ("Antigravity", "Token AI 1"),
+            (
+                "Thêm widget",
+                "Theo dõi hạn mức 5 giờ và tuần của Claude Code, Codex và Antigravity.",
+            ),
+            ("Hạn mức AI", "Cần thiết lập"),
+            ("Codex", "Công cụ"),
         ] {
             draw(vec![]);
             let pos = draw(vec![])
@@ -947,7 +964,7 @@ mod tests {
         assert_eq!(app.shared.widget_config("clock").copies.len(), 1);
         assert!(app.shared.widget_config("countdown").copies.is_empty());
         let usage = app.shared.widget_config("usage").copies;
-        assert_eq!(usage["item-00000001"].values["tool"], "opencode");
+        assert_eq!(usage["item-00000001"].values["tool"], "antigravity");
 
         // Tắt báo thức thì tab biến mất và trang đang mở không bị trống.
         app.shared.edit(&ctx, "clock", |c| {
@@ -1081,6 +1098,78 @@ mod tests {
             }
             let shapes = draw(vec![]);
             assert!(shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text()==if expected{"Đang hoạt động"}else{"Đã ẩn"})),"{name}");
+        }
+    }
+
+    #[test]
+    fn limits_stay_off_until_set_up() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            tray: None,
+            lang: Lang::Vi,
+        };
+        let shared = app.shared.clone();
+        let mut key = String::new();
+        shared.edit(&ctx, "limits", |c| {
+            key = c.add(config::CopyConfig { visible: true, ..Default::default() }, "Hạn mức AI")
+        });
+        *lock(&shared.focus) = Some(("limits".into(), key.clone()));
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 1600.))),
+                    ..Default::default()
+                },
+                |ui| crate::manager::show(&mut app, ui),
+            );
+            frame.textures_delta.clear();
+            let shapes = frame.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+                _ => None,
+            });
+            shapes.collect::<Vec<_>>()
+        };
+        for (tool, command) in [
+            ("claude", Some("irm https://claude.ai/install.ps1 | iex")),
+            ("antigravity", Some("irm https://antigravity.google/cli/install.ps1 | iex")),
+            // Codex không cần CLI, và trong test thì chưa đọc gì nên chưa thể nói là thiếu.
+            ("codex", None),
+        ] {
+            shared.edit(&ctx, "limits", |c| {
+                c.copies.get_mut(&key).unwrap().values.insert("tool".into(), tool.into());
+            });
+            draw(vec![]);
+            let texts = draw(vec![]);
+            let find = |name: &str| texts.iter().find(|(t, _)| t == name).map(|(_, r)| *r);
+            assert_eq!(find("Cần thiết lập").is_some(), command.is_some(), "{tool}");
+            if let Some(command) = command {
+                assert!(find(command).is_some(), "{tool}: {texts:?}");
+            }
+            assert_eq!(shared.shown_on("limits").is_empty(), command.is_some());
+
+            // Các mục bên dưới phần thiết lập cũng chưa chỉnh được.
+            let pos = find("Hai vạch").unwrap().center();
+            for pressed in [true, false] {
+                let (button, modifiers) = (PointerButton::Primary, Default::default());
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton { pos, button, pressed, modifiers },
+                ]);
+            }
+            let changed = shared.widget_config("limits").copies[&key].values.contains_key("style");
+            assert_eq!(changed, command.is_none(), "{tool}");
         }
     }
 

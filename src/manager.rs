@@ -54,6 +54,8 @@ struct Entry {
     kind: &'static str,
     icon: Icon,
     visible: bool,
+    /// Còn phải thiết lập nên chưa bật được.
+    blocked: bool,
 }
 
 /// Mọi mục đã tạo, đồng hồ đứng trước.
@@ -65,15 +67,18 @@ fn entries(shared: &Shared) -> Vec<Entry> {
             let (kind, icon) = match id.as_str() {
                 "clock" => (t("Đồng hồ"), Icon::Clock),
                 "countdown" => (t("Đếm ngược"), Icon::Countdown),
-                "usage" => {
-                    let id = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
-                    (usage::Tool::from_id(id).name(), Icon::Usage)
+                "usage" | "limits" => {
+                    let tool = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
+                    let icon = if id == "usage" { Icon::Usage } else { Icon::Limits };
+                    (usage::Tool::from_id(tool).name(), icon)
                 }
                 _ => (t("Đếm giờ"), Icon::Timer),
             };
             let name =
                 if item.name.trim().is_empty() { kind.to_owned() } else { i18n::name(&item.name) };
-            out.push(Entry { id: (id.clone(), key), name, kind, icon, visible: item.visible });
+            let blocked = shared.blocked(&id, &key);
+            let visible = item.visible && !blocked;
+            out.push(Entry { id: (id.clone(), key), name, kind, icon, visible, blocked });
         }
     }
     out
@@ -217,8 +222,12 @@ fn sidebar(shared: &Shared, state: &mut State, ui: &mut Ui) {
             let hint = t("Bấm Thêm widget để đặt đồng hồ hoặc bộ đếm lên desktop.");
             theme::empty(ui, rect, Icon::Clock, t("Chưa có widget"), hint);
         }
-        for (title, visible) in [(t("Đang hoạt động"), true), (t("Đã ẩn"), false)] {
-            let mut group = all.iter().filter(|e| e.visible == visible).peekable();
+        for (title, state_of) in [
+            (t("Đang hoạt động"), (true, false)),
+            (t("Cần thiết lập"), (false, true)),
+            (t("Đã ẩn"), (false, false)),
+        ] {
+            let mut group = all.iter().filter(|e| (e.visible, e.blocked) == state_of).peekable();
             if group.peek().is_none() {
                 continue;
             }
@@ -285,6 +294,9 @@ fn entry_row(shared: &Shared, state: &mut State, ui: &mut Ui, e: &Entry, selecte
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let mut on = e.visible;
     let hint = if on { t("Ẩn khỏi desktop") } else { t("Hiện trên desktop") };
+    if e.blocked {
+        child.disable();
+    }
     if theme::toggle(&mut child, &mut on, &e.name, ACCENT).on_hover_text(hint).changed() {
         shared.set_copy(ui.ctx(), &e.id.0, &e.id.1, on);
     }
@@ -311,11 +323,23 @@ fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
             ],
             [
                 ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
-                ("usage", "Token AI", t("Theo dõi token của Claude Code, Codex và công cụ khác.")),
+                (
+                    "usage",
+                    "Token AI",
+                    t("Biểu đồ token theo ngày của Claude Code, Codex và Antigravity."),
+                ),
+            ],
+            [
+                (
+                    "limits",
+                    "Hạn mức AI",
+                    t("Theo dõi hạn mức 5 giờ và tuần của Claude Code, Codex và Antigravity."),
+                ),
+                ("", "", ""),
             ],
         ] {
             ui.horizontal(|ui| {
-                for (id, label, about) in row {
+                for (id, label, about) in row.into_iter().filter(|(id, ..)| !id.is_empty()) {
                     if add_card(ui, width, id, t(label), about) {
                         add(shared, ui, state, id, label);
                     }
@@ -337,6 +361,7 @@ fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool
     ui.painter().rect_filled(art, 8., BG);
     match id {
         "usage" => usage::thumbnail(ui, art),
+        "limits" => usage::limits::thumbnail(ui, art),
         _ => crate::widget::clock::thumbnail(ui, id, art),
     }
     let p = ui.painter();
@@ -516,11 +541,11 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         if m.id == "clock" {
             let faces = [("minimal", t("Tối giản")), ("date", t("Kèm ngày")), ("analog", t("Kim"))];
             picker(shared, ui, (&m.id, source), &values, ("face", t("Mặt đồng hồ")), &faces);
-        } else if m.id == "usage" {
+        } else if ["usage", "limits"].contains(&m.id.as_str()) {
             let id = (m.id.as_str(), source);
             picker(shared, ui, id, &values, ("tool", t("Công cụ")), &usage::tools());
-            let period = ("period", t("Khoảng thời gian"));
-            picker(shared, ui, id, &values, period, &usage::periods());
+            // Số liệu đọc ở luồng nền, và mục đang ẩn thì không ai báo vẽ lại.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         } else if m.id == "countdown" {
             heading(ui, t("Thời gian"));
             let mut cx = Cx {
@@ -535,12 +560,17 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 shared.state_changed(ui.ctx());
             }
         }
+        if w.blocked(&values) {
+            setup(ui, usage::Tool::from_id(values.str("tool")));
+            ui.disable();
+        }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
-        // Add-on là phần riêng, đứng ngay sau mẫu giao diện.
+        // Add-on đứng ngay sau mẫu giao diện, còn số liệu cần xem thì đứng trước phần hình thức.
+        let first = |key: &str| ADDONS.contains(&key) || key == "tool";
         let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()
-            .partition(|g| g.fields.iter().any(|f| ADDONS.contains(&f.key.as_str())));
+            .partition(|g| g.fields.iter().any(|f| first(&f.key)));
         for group in extra.into_iter().chain([window_settings()]).chain(own) {
             if m.id == "clock" && group.fields.iter().any(|f| f.key == "tone") {
                 continue;
@@ -646,14 +676,71 @@ fn chosen(v: &Values, key: &str) -> bool {
     !matches!(v.str(key), "" | "none")
 }
 
+/// Những bước phải làm trước khi bật được widget, mỗi bước một lệnh chạy bằng một lần bấm.
+fn setup(ui: &mut Ui, tool: usage::Tool) {
+    heading(ui, t("Cần thiết lập"));
+    theme::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let about = t("Làm xong các bước dưới đây thì widget tự hiện. Lệnh chạy trong cửa sổ PowerShell riêng.");
+        ui.add(egui::Label::new(RichText::new(about).size(12.).color(MUTED)).wrap());
+        let mut waiting = false;
+        for (i, step) in usage::setup::steps(tool).iter().enumerate() {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                let (mark, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
+                let p = ui.painter();
+                let (fill, color) =
+                    if step.done { (ACCENT, theme::contrast(ACCENT)) } else { (SELECTED, TEXT) };
+                p.circle(mark.center(), 10., fill, theme::hairline());
+                if step.done {
+                    theme::draw_icon(p, mark.center(), 5., Icon::Check, color);
+                } else {
+                    let (at, font) = (mark.center(), theme::semibold(11.5));
+                    let number = (i + 1).to_string();
+                    theme::text(p, at, Align2::CENTER_CENTER, &number, font, color);
+                }
+                let color = if step.done { MUTED } else { TEXT };
+                ui.label(RichText::new(step.title).font(theme::semibold(13.)).color(color));
+            });
+            if step.done {
+                continue;
+            }
+            // Bước sau chỉ làm được khi bước trước đã xong.
+            ui.add_enabled_ui(!waiting, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(30.);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::primary(ui, t("Chạy"), ACCENT).clicked()
+                            && let Err(e) = usage::setup::run(tool, step)
+                        {
+                            eprintln!("không mở được PowerShell: {e}");
+                        }
+                        if ui.add(theme::solid_button(t("Sao chép"))).clicked() {
+                            ui.ctx().copy_text(step.command.to_owned());
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let text = RichText::new(step.command).monospace().size(12.);
+                            ui.add(egui::Label::new(text.color(TEXT)).truncate());
+                        });
+                    });
+                });
+            });
+            waiting = true;
+        }
+        ui.add_space(8.);
+        if ui.add(theme::solid_button(t("Kiểm tra lại"))).clicked() {
+            usage::setup::recheck(tool);
+        }
+    });
+}
+
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
 fn relevant(key: &str, v: &Values) -> bool {
     match key {
         // Đã có ô bật tắt riêng.
         "shape" | "pet" => false,
         // Đã có ở đầu trang.
-        "tool" | "period" => false,
-        "limits" => v.str("tool") == usage::Tool::Codex.id(),
+        "tool" => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;

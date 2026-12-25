@@ -42,7 +42,7 @@ impl Codex {
             log.limits = all
                 .filter_map(|w| {
                     let (minutes, resets_at) = (w.window_minutes?, w.resets_at?);
-                    Some(Limit { minutes, used: w.used_percent, resets_at })
+                    Some(Limit { group: String::new(), minutes, used: w.used_percent, resets_at })
                 })
                 .collect();
             self.limits_at = Some(at);
@@ -162,7 +162,8 @@ mod tests {
         let s = scan(&mut reader, &mut log, now);
         assert_eq!((s.status, s.entries.len()), (Status::Ready, 3));
         assert_eq!((s.entries[0].input, s.entries[0].cache_read), (20, 80));
-        assert_eq!(s.limits, [Limit { minutes: 300, used: 9., resets_at: 99 }]);
+        let limit = Limit { group: String::new(), minutes: 300, used: 9., resets_at: 99 };
+        assert_eq!(s.limits, [limit]);
         // Chuyển vào kho lưu trữ không làm tính lại.
         std::fs::create_dir_all(dir.0.join("archived_sessions")).unwrap();
         let to = dir.0.join("archived_sessions/a.jsonl");
