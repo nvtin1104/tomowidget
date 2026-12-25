@@ -14,7 +14,7 @@ File chạy nằm ở `target/release/tomowidget.exe`. Đóng cửa sổ quản 
 
 Góc trên bên phải cửa sổ quản lý có ba nút: thu nhỏ xuống thanh tác vụ, phóng to hoặc khôi phục kích thước, và thu về khay. Bấm đúp vào thanh tiêu đề cũng phóng to hoặc khôi phục. Widget vẫn hiện khi cửa sổ quản lý được thu nhỏ.
 
-Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược, đếm giờ, token AI hoặc hạn mức AI. Widget chưa thiết lập xong nằm ở nhóm **Cần thiết lập** và chưa bật được. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
+Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược, đếm giờ, token AI, hạn mức AI hoặc trình phát nhạc. Widget chưa thiết lập xong nằm ở nhóm **Cần thiết lập** và chưa bật được. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
 
 ### Báo thức chung
 
@@ -69,6 +69,20 @@ Khi chưa có công cụ nào sẵn sàng, widget không hiện trên desktop v�
 CLI tự kết nối tới máy chủ của hãng và không gửi tin nhắn nên không tốn token; TomoWidget không đọc thông tin đăng nhập. `get_usage` còn là thử nghiệm nên bản CLI sau có thể đổi.
 
 Logo nằm ở `assets/logos`, lấy từ ứng dụng chính thức của từng hãng. Nguồn và điều khoản nhãn hiệu ghi trong [assets/logos/README.md](assets/logos/README.md); đọc phần đó trước khi phát hành app.
+
+### Trình phát nhạc
+
+Hiện và điều khiển bài đang phát trong app khác, chẳng hạn Spotify hoặc YouTube trong trình duyệt. Widget dùng bảng media của Windows nên không cần đăng nhập, và không tự phát tệp nhạc.
+
+- **Sóng nhạc** nhảy theo âm thanh thật và cũng là thanh tua: bấm hoặc kéo để đổi chỗ đang phát. Chọn kiểu cột, cột đối xứng, đường sóng hoặc chấm, rồi chỉnh số cột, chiều cao, độ nhạy, độ mượt và màu.
+- **Lời bài hát** chạy theo nhạc; bấm vào một câu để tua tới đó. Lời không có mốc thời gian thì cuộn bằng chuột. Nếu lời đi chậm hay nhanh hơn nhạc, chỉnh **Hiện lời sớm hơn**.
+- Bốn mẫu có sẵn: Mặc định, Gọn, Karaoke và Sóng lớn.
+
+Nút nào app đang phát không hỗ trợ thì bị mờ. Sóng lấy từ toàn bộ âm thanh ra loa, nên tiếng của app khác cũng làm sóng nhảy. Mẫu âm chỉ nằm trong bộ nhớ, và việc thu dừng khi nhạc tạm dừng hoặc widget bị ẩn.
+
+Lời lấy từ [LRCLIB](https://lrclib.net). Khi bật **Hiện lời**, tên bài, ca sĩ, album và thời lượng được gửi tới đó; với YouTube, đó là tiêu đề video và tên kênh. Tắt mục này thì widget không dùng mạng. Lời không được ghi ra đĩa.
+
+Mã nằm trong `src/widget/music/`. Các test `real_session`, `real_sound` và `real_lookup` chạy với dữ liệu thật, cần thêm `--ignored`.
 
 ### Add-on
 

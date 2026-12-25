@@ -168,8 +168,8 @@ impl Shared {
             return vec![String::new()];
         }
         let copies = self.widget_config(id).copies.into_iter();
-        // Hai loại này chỉ đọc số liệu để vẽ, ẩn đi thì khỏi đọc.
-        let idle = ["usage", "limits"].contains(&id);
+        // Các loại này chỉ đọc số liệu để vẽ, ẩn đi thì khỏi đọc.
+        let idle = ["usage", "limits", "music"].contains(&id);
         copies.filter(|(_, item)| item.visible || !idle).map(|(key, _)| key).collect()
     }
     pub fn state_changed(&self, ctx: &Context) {
@@ -1273,7 +1273,9 @@ mod tests {
             tray: None,
             lang: Lang::Vi,
         };
-        for (id, expected) in [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại")] {
+        for (id, expected) in
+            [("clock", "Mặt đồng hồ"), ("timer", "Đặt lại"), ("music", "Sóng nhạc")]
+        {
             let mut key = String::new();
             app.shared.edit(&ctx, id, |c| key = c.add(Default::default(), "Kiểm tra"));
             *lock(&app.shared.focus) = Some((id.into(), key));

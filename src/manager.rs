@@ -3,10 +3,10 @@
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
-use crate::widget::usage;
 use crate::widget::{
     Action, Cx, FieldKind, SettingField, SettingGroup, Values, Widget, window_settings,
 };
+use crate::widget::{music, usage};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Id, Layout, Mesh, Panel, Rect,
@@ -67,6 +67,7 @@ fn entries(shared: &Shared) -> Vec<Entry> {
             let (kind, icon) = match id.as_str() {
                 "clock" => (t("Đồng hồ"), Icon::Clock),
                 "countdown" => (t("Đếm ngược"), Icon::Countdown),
+                "music" => (t("Trình phát nhạc"), Icon::Music),
                 "usage" | "limits" => {
                     let tool = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
                     let icon = if id == "usage" { Icon::Usage } else { Icon::Limits };
@@ -336,11 +337,15 @@ fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
                     "Hạn mức AI",
                     t("Theo dõi hạn mức 5 giờ và tuần của Claude Code, Codex và Antigravity."),
                 ),
-                ("", "", ""),
+                (
+                    "music",
+                    "Trình phát nhạc",
+                    t("Điều khiển bài đang phát, có sóng nhạc và lời bài hát."),
+                ),
             ],
         ] {
             ui.horizontal(|ui| {
-                for (id, label, about) in row.into_iter().filter(|(id, ..)| !id.is_empty()) {
+                for (id, label, about) in row {
                     if add_card(ui, width, id, t(label), about) {
                         add(shared, ui, state, id, label);
                     }
@@ -363,6 +368,7 @@ fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool
     match id {
         "usage" => usage::thumbnail(ui, art),
         "limits" => usage::limits::thumbnail(ui, art),
+        "music" => music::thumbnail(ui, art),
         _ => crate::widget::clock::thumbnail(ui, id, art),
     }
     let p = ui.painter();
@@ -582,8 +588,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             ui.disable();
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
-        // Add-on đứng ngay sau mẫu giao diện, còn số liệu cần xem thì đứng trước phần hình thức.
-        let first = |key: &str| ADDONS.contains(&key) || key == "tool";
+        // Add-on đứng ngay sau mẫu giao diện, còn nội dung cần xem thì đứng trước phần hình thức.
+        let first = |key: &str| ADDONS.contains(&key) || ["tool", "wave", "lyrics"].contains(&key);
         let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()
@@ -797,6 +803,8 @@ fn relevant(key: &str, v: &Values) -> bool {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
             !(round || chosen(v, "pet") || chosen(v, "shape"))
         }
+        _ if key.starts_with("wave_") => v.bool("wave"),
+        _ if key.starts_with("lyrics_") => v.bool("lyrics"),
         "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
         "shape_eyes" => chosen(v, "shape"),
         "window.edge" => v.bool("window.border"),

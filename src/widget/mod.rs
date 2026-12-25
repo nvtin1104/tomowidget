@@ -4,6 +4,7 @@
 //! có thể khai báo chúng trong file và chỉ cần một kiểu mới cài đặt trait [`Widget`].
 
 pub mod clock;
+pub mod music;
 pub mod usage;
 
 use crate::i18n::t;
@@ -81,7 +82,7 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 13] = [
+const KEPT_BY_TEMPLATES: [&str; 14] = [
     "window.lock",
     "scale",
     "precision",
@@ -89,6 +90,8 @@ const KEPT_BY_TEMPLATES: [&str; 13] = [
     "show_target",
     "tone",
     "volume",
+    // Lệch bao nhiêu là do app phát nhạc và loa.
+    "lyrics_shift",
     // Add-on chọn riêng, đi cùng giao diện nào cũng được.
     "shape",
     "shape_eyes",
@@ -346,6 +349,7 @@ pub fn registry() -> Vec<Arc<dyn Widget>> {
         .chain([
             Arc::new(usage::Usage::default()) as Arc<dyn Widget>,
             Arc::new(usage::limits::Limits::default()),
+            Arc::new(music::Music::default()),
         ])
         .collect()
 }

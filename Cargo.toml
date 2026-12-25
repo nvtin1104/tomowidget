@@ -9,8 +9,8 @@ auto-launch = "0.6.1"
 directories = "6.0.0"
 # glow chứ không phải wgpu: trên Windows, wgpu vẽ nền đặc cho các viewport con trong suốt.
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
-# Giải mã logo PNG; eframe đã kéo sẵn bản này.
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+# Giải mã logo PNG và ảnh bìa bài hát; eframe đã kéo sẵn bản này.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 memmap2 = "0.9.12"
@@ -19,6 +19,13 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tray-icon = "0.29.0"
 windows = { version = "0.101.0", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Storage_Streams",
+    "Web_Http",
+    "Web_Http_Filters",
+    "Web_Http_Headers",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

@@ -366,6 +366,9 @@ pub enum Icon {
     Snooze,
     Usage,
     Limits,
+    Music,
+    SkipBack,
+    SkipNext,
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
@@ -478,6 +481,17 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
         Icon::Back => line(&[(0.4, -0.85), (-0.45, 0.0), (0.4, 0.85)]),
         Icon::Check => line(&[(-0.8, 0.05), (-0.25, 0.6), (0.8, -0.55)]),
         Icon::Snooze => line(&[(-0.6, -0.7), (0.6, -0.7), (-0.6, 0.7), (0.6, 0.7)]),
+        Icon::Music => {
+            line(&[(-0.35, 0.6), (-0.35, -0.8), (0.75, -0.95), (0.75, 0.4)]);
+            p.circle_filled(at(-0.62, 0.62), r * 0.3, color);
+            p.circle_filled(at(0.48, 0.42), r * 0.3, color);
+        }
+        Icon::SkipBack | Icon::SkipNext => {
+            let side = if icon == Icon::SkipNext { 1. } else { -1. };
+            let pts = vec![at(-0.7 * side, -0.75), at(0.5 * side, 0.), at(-0.7 * side, 0.75)];
+            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            line(&[(0.75 * side, -0.75), (0.75 * side, 0.75)]);
+        }
         Icon::Usage => {
             for (x, top) in [(-0.65, 0.1), (0.0, -0.8), (0.65, -0.3)] {
                 line(&[(x, 0.8), (x, top)]);
