@@ -11,7 +11,7 @@ use super::{settings_button, truncated};
 use crate::i18n::t;
 use crate::theme::{self, Icon};
 use eframe::egui::{
-    Align, Align2, Color32, ColorImage, CornerRadius, Galley, Painter, Pos2, Rect, Sense,
+    Align, Align2, Color32, ColorImage, CornerRadius, Galley, Painter, Pos2, Rangef, Rect, Sense,
     TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui::{epaint::RectShape, text::LayoutJob};
@@ -139,8 +139,10 @@ impl Widget for Music {
             Template::new(
                 "Karaoke",
                 [
-                    ("width", n(460.)),
-                    ("lyrics_size", n(24.)),
+                    ("width", n(520.)),
+                    // Đủ cho câu đang hát cùng câu trước và sau, kể cả khi hai câu đó dài hai hàng.
+                    ("lyrics_lines", n(5.)),
+                    ("lyrics_size", n(22.)),
                     ("lyrics_color", s("#FFFFFF")),
                     ("wave_style", s("line")),
                     ("wave_height", n(28.)),
@@ -604,11 +606,35 @@ impl Scene {
                     let row = Rect::from_x_y_ranges(area.x_range(), y..=bottom);
                     motion.lines.push((row.intersect(area), lyrics.synced[i].0));
                 }
-                clipped.galley(pos2(x, y), galley, color);
+                // Hàng chữ nào không lọt hẳn vào khung thì mờ đi, thay vì bị cắt ngang.
+                let rows: Vec<_> = galley
+                    .rows
+                    .iter()
+                    .map(|row| row.rect().y_range())
+                    .map(|r| Rangef::new(r.min + y, r.max + y))
+                    .map(|r| (r, row_opacity(r, area.y_range())))
+                    .collect();
+                if rows.iter().all(|(_, opacity)| *opacity == 1.) {
+                    clipped.galley(pos2(x, y), galley, color);
+                    continue;
+                }
+                for (row, opacity) in rows.into_iter().filter(|(_, opacity)| *opacity > 0.) {
+                    let strip = Rect::from_x_y_ranges(area.x_range(), row);
+                    let mut p = clipped.with_clip_rect(strip.intersect(clipped.clip_rect()));
+                    p.multiply_opacity(opacity);
+                    p.galley(pos2(x, y), galley.clone(), color);
+                }
             }
         }
         moving
     }
+}
+
+/// Độ rõ của một hàng chữ: 1 khi nằm trọn trong `area`, mờ hẳn trước khi nét chữ chạm mép.
+fn row_opacity(row: Rangef, area: Rangef) -> f32 {
+    let outside = (area.min - row.min).max(row.max - area.max);
+    // Bỏ qua sai số làm tròn; phần lề của hàng chiếm khoảng một phần tư chiều cao.
+    (1. - (outside - 0.5).max(0.) / (row.span() * 0.25)).clamp(0., 1.)
 }
 
 type Button = (Rect, Icon, &'static str, Command, bool);
@@ -715,6 +741,33 @@ mod tests {
         // Đang kéo thì lời đi theo chỗ kéo tới.
         scene.dragging = Some(101.);
         assert_eq!(middle(&scene).1, 105.);
+    }
+
+    #[test]
+    fn long_lines_are_never_cut_through() {
+        let area = Rangef::new(100., 200.);
+        let opacity = |min| row_opacity(Rangef::new(min, min + 20.), area);
+        assert_eq!((opacity(100.), opacity(180.)), (1., 1.));
+        assert!((0.1..0.9).contains(&opacity(98.)));
+        assert_eq!((opacity(94.), opacity(186.)), (0., 0.));
+
+        // Mẫu Karaoke chứa trọn câu đang hát và hai câu dài hai hàng ở hai bên.
+        let music = Music::default();
+        let mut stored = BTreeMap::new();
+        music.templates()[2].apply(&music.settings(), &mut stored);
+        let v = Values::resolve(&all_settings(&music), &stored);
+        let long = |i: usize| format!("câu {i} dài hơn bề rộng của khung nên phải xuống hàng");
+        let line = |i| (i as f64 * 5., if i == 2 { "ngắn".into() } else { long(i) });
+        let lyrics = Lyrics { synced: (0..5).map(line).collect(), plain: vec![] };
+        let mut motion = Motion::default();
+        draw(&song(Lookup::Found(Arc::new(lyrics))), &v, &mut motion);
+        let height = |i: usize| {
+            let row = motion.lines.iter().find(|(_, at)| *at == i as f64 * 5.);
+            row.unwrap().0.height() / v.f32("lyrics_size")
+        };
+        // Hai hàng chữ cao hơn 2,5 lần cỡ chữ; thấp hơn tức là đã bị khung cắt bớt.
+        assert!(height(2) < 1.5 && height(1) > 2.5, "{} {}", height(2), height(1));
+        assert!((height(1) - height(3)).abs() < 0.01);
     }
 
     #[test]
