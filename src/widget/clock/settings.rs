@@ -31,7 +31,7 @@ pub fn schema(id: &str) -> Vec<SettingGroup> {
     all
 }
 
-fn color(key: &str, label: &str, default: &str) -> SettingField {
+pub(in crate::widget) fn color(key: &str, label: &str, default: &str) -> SettingField {
     let swatches = ["#DADADA", "#8F8F8F", "#5C5C5C", "#161616"].map(String::from).to_vec();
     SettingField::new(key, label, FieldKind::Color(swatches), default)
 }
@@ -41,14 +41,19 @@ fn paint(key: &str, label: &str, swatches: [&str; 5]) -> SettingField {
     SettingField::new(key, label, FieldKind::Color(all), swatches[0])
 }
 
-fn slider(key: &str, label: &str, range: [f64; 3], default: f64) -> SettingField {
+pub(in crate::widget) fn slider(
+    key: &str,
+    label: &str,
+    range: [f64; 3],
+    default: f64,
+) -> SettingField {
     let [min, max, step] = range;
     // Khoảng nhỏ là tỉ lệ, khoảng lớn là điểm.
     let kind = FieldKind::Slider { min, max, step, percent: step < 1. };
     SettingField::new(key, label, kind, default)
 }
 
-fn toggle(key: &str, label: &str, default: bool) -> SettingField {
+pub(in crate::widget) fn toggle(key: &str, label: &str, default: bool) -> SettingField {
     SettingField::new(key, label, FieldKind::Toggle, default)
 }
 

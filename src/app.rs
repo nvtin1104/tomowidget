@@ -919,6 +919,9 @@ mod tests {
             ("Đếm ngược", "Theo thời lượng"),
             ("Xóa", "Xác nhận xóa"),
             ("Xác nhận xóa", "Mặt đồng hồ"),
+            ("Thêm widget", "Theo dõi token của Claude Code, Codex và công cụ khác."),
+            ("Token AI", "Khoảng thời gian"),
+            ("OpenCode", "Token AI 1"),
         ] {
             draw(vec![]);
             let pos = draw(vec![])
@@ -943,6 +946,8 @@ mod tests {
         }
         assert_eq!(app.shared.widget_config("clock").copies.len(), 1);
         assert!(app.shared.widget_config("countdown").copies.is_empty());
+        let usage = app.shared.widget_config("usage").copies;
+        assert_eq!(usage["item-00000001"].values["tool"], "opencode");
 
         // Tắt báo thức thì tab biến mất và trang đang mở không bị trống.
         app.shared.edit(&ctx, "clock", |c| {

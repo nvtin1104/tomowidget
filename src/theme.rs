@@ -364,6 +364,7 @@ pub enum Icon {
     Hide,
     Check,
     Snooze,
+    Usage,
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
@@ -476,6 +477,11 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
         Icon::Back => line(&[(0.4, -0.85), (-0.45, 0.0), (0.4, 0.85)]),
         Icon::Check => line(&[(-0.8, 0.05), (-0.25, 0.6), (0.8, -0.55)]),
         Icon::Snooze => line(&[(-0.6, -0.7), (0.6, -0.7), (-0.6, 0.7), (0.6, 0.7)]),
+        Icon::Usage => {
+            for (x, top) in [(-0.65, 0.1), (0.0, -0.8), (0.65, -0.3)] {
+                line(&[(x, 0.8), (x, top)]);
+            }
+        }
         Icon::Hide => {
             arc(0.0, 0.75, 1.2, 1.22 * PI, 1.78 * PI);
             arc(0.0, -0.75, 1.2, 0.22 * PI, 0.78 * PI);

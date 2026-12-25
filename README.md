@@ -14,7 +14,7 @@ File chạy nằm ở `target/release/tomowidget.exe`. Đóng cửa sổ quản 
 
 Góc trên bên phải cửa sổ quản lý có ba nút: thu nhỏ xuống thanh tác vụ, phóng to hoặc khôi phục kích thước, và thu về khay. Bấm đúp vào thanh tiêu đề cũng phóng to hoặc khôi phục. Widget vẫn hiện khi cửa sổ quản lý được thu nhỏ.
 
-Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược hoặc đếm giờ. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
+Thanh bên luôn hiện mọi widget, chia thành nhóm **Đang hoạt động** và **Đã ẩn**. Bấm vào một mục để đặt tên, đổi giao diện hoặc xóa; gạt công tắc để ẩn hay hiện. Nút **Thêm widget** ở trên cùng mở trang chọn đồng hồ, đếm ngược, đếm giờ hoặc token AI. Tab **Báo thức** nằm ngay dưới nút đó. Nút **Cài đặt** ở góc dưới bên trái chứa ngôn ngữ, công tắc bật báo thức và khởi động cùng Windows. Bánh răng trên widget mở đúng mục đang dùng. Có thể kéo nhiều widget đến cùng một màn hình. Nút **Đặt lại vị trí** đưa mục đã chọn về màn hình chính.
 
 ### Báo thức chung
 
@@ -32,6 +32,27 @@ Mỗi báo thức chọn được âm và âm lượng riêng, hoặc theo **Âm
 - **Đếm ngược** dùng cùng kiểu nút và có thêm thanh tiến trình. Ở trang tùy chỉnh, chọn thời lượng bằng bánh xe hoặc mức có sẵn, hoặc chọn ngày giờ đích. Khi hết giờ, widget chỉ hiện tên; di chuột vào để thấy nút chạy lại, bấm vào tên để tắt và đưa bộ đếm về thời lượng ban đầu. Thêm mục khác để chạy nhiều đếm ngược độc lập.
 
 Trang tùy chỉnh của cả hai có năm **mẫu có sẵn**: Mặc định, Công tơ mét, LCD xe, Đổ nền và Giấy. Giữ Ctrl và lăn chuột trên hàng mẫu để cuộn ngang. Chọn mẫu thay toàn bộ hình thức, nhưng giữ add-on, kích thước, khóa vị trí, âm báo và việc hiện tên hay phần trăm giây. Sau đó chỉnh tiếp từng mục: phông, độ đậm, cỡ, giãn cách và màu chữ số, phần cuối có màu và cỡ riêng, ẩn giờ khi bằng 0, dấu ngăn, vị trí tên, và tiến trình dạng thanh, từng đoạn hoặc đổ nền. Mục **Kiểu đếm** chọn cách hiện thời gian: chữ số, số cuộn như công tơ mét hoặc LCD bảy đoạn. Chọn **Mặc định** để bỏ mọi chỉnh sửa. Mẫu khai báo ở `templates` trong `src/widget/clock/settings.rs`.
+
+### Token AI
+
+Hiện số token đã dùng của **Claude Code**, **Codex**, **Antigravity** hoặc **OpenCode** trong hôm nay, 7 ngày hoặc 30 ngày. Mỗi widget theo dõi một công cụ; thêm nhiều widget để xem nhiều công cụ. Số liệu cập nhật khoảng 10 giây một lần.
+
+Số chính gồm token vào, ghi cache và ra. Phần đọc lại từ cache thường lớn hơn nhiều lần nên chỉ cộng khi bật **Tính cả token đọc từ cache**.
+
+Ứng dụng chỉ đọc tệp có sẵn trên máy, không dùng mạng, không đọc thông tin đăng nhập và không ghi vào thư mục của các công cụ:
+
+| Công cụ | Nguồn |
+|---|---|
+| Claude Code | `~/.claude/projects`, hoặc `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex/sessions` và `archived_sessions`, hoặc `CODEX_HOME` |
+| Antigravity | `~/.gemini/antigravity*/conversations` |
+| OpenCode | `~/.local/share/opencode/opencode.db` |
+
+- Chỉ Codex ghi hạn mức ra tệp, nên chỉ Codex có thanh hạn mức. Đó là số của lần Codex chạy gần nhất.
+- Phần dùng trên máy khác hoặc trên web không được tính. Nếu công cụ đã tự xóa nhật ký cũ thì số 30 ngày sẽ thiếu.
+- Định dạng của Antigravity không có tài liệu. Khi một công cụ đổi định dạng, widget báo không đọc được thay vì hiện số 0.
+
+Bộ đọc nằm trong `src/widget/usage/`, mỗi nguồn cài đặt trait `Reader`.
 
 ### Add-on
 

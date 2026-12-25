@@ -10,16 +10,16 @@ mod frame;
 mod panels;
 mod pen;
 mod pet;
-mod settings;
+pub(super) mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Template, Tick, Values, Widget};
+use super::{settings_button, truncated};
 use crate::i18n::{self, t as tr, tf};
 use crate::theme::{self, Icon, MUTED};
 use controls::Press;
 use counter::{Reading, Skin};
 use dash::Display;
-use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
+use eframe::egui::{Painter, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use engine::{Countdown, Engine, Now, Phase, duration_text};
 use serde_json::Value;
 use settings::Look;
@@ -517,30 +517,6 @@ pub fn thumbnail(ui: &Ui, id: &str, area: Rect) {
     }
 }
 
-/// Một dòng chữ, quá dài thì cắt bằng dấu ba chấm.
-fn truncated(
-    p: &Painter,
-    text: String,
-    font: FontId,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<Galley> {
-    let mut job = LayoutJob::simple_singleline(text, font, color);
-    job.wrap = TextWrapping::truncate_at_width(width);
-    p.layout_job(job)
-}
-
-fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
-    let full = ui.max_rect();
-    let side = (cx.values.f32("scale") * 23.).clamp(18., 32.);
-    let rect = Rect::from_center_size(
-        full.right_top() + vec2(-side * 0.78, side * 0.78),
-        Vec2::splat(side),
-    );
-    if theme::icon_button(ui, rect, Icon::Settings, tr("Cài đặt"), MUTED).clicked() {
-        cx.actions.push(Action::OpenSettings);
-    }
-}
 impl Clock {
     fn countdown_view(&self, ui: &mut Ui, cx: &mut Cx<'_>, t: f32, now: Now) -> Vec2 {
         let v = cx.values;

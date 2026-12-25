@@ -3,6 +3,7 @@
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
+use crate::widget::usage;
 use crate::widget::{
     Action, Cx, FieldKind, SettingField, SettingGroup, Values, Widget, window_settings,
 };
@@ -64,6 +65,10 @@ fn entries(shared: &Shared) -> Vec<Entry> {
             let (kind, icon) = match id.as_str() {
                 "clock" => (t("Đồng hồ"), Icon::Clock),
                 "countdown" => (t("Đếm ngược"), Icon::Countdown),
+                "usage" => {
+                    let id = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
+                    (usage::Tool::from_id(id).name(), Icon::Usage)
+                }
                 _ => (t("Đếm giờ"), Icon::Timer),
             };
             let name =
@@ -295,24 +300,33 @@ fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
     heading(ui, t("Thêm widget"));
     ui.label(RichText::new(t("Chọn loại bạn muốn đặt lên desktop.")).size(12.5).color(MUTED));
     ui.add_space(8.);
-    ui.horizontal(|ui| {
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         const GAP: f32 = 12.;
-        ui.spacing_mut().item_spacing.x = GAP;
-        let width = ((ui.available_width() - 2. * GAP) / 3.).floor();
-        for (id, label, about) in [
-            ("clock", "Đồng hồ", t("Xem giờ, ngày và đặt báo thức.")),
-            ("countdown", "Đếm ngược", t("Đếm tới một thời lượng hoặc ngày giờ.")),
-            ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let width = ((ui.available_width() - 8. - GAP) / 2.).floor();
+        for row in [
+            [
+                ("clock", "Đồng hồ", t("Xem giờ, ngày và đặt báo thức.")),
+                ("countdown", "Đếm ngược", t("Đếm tới một thời lượng hoặc ngày giờ.")),
+            ],
+            [
+                ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
+                ("usage", "Token AI", t("Theo dõi token của Claude Code, Codex và công cụ khác.")),
+            ],
         ] {
-            if add_card(ui, width, id, t(label), about) {
-                add(shared, ui, state, id, label);
-            }
+            ui.horizontal(|ui| {
+                for (id, label, about) in row {
+                    if add_card(ui, width, id, t(label), about) {
+                        add(shared, ui, state, id, label);
+                    }
+                }
+            });
         }
     });
 }
 
 fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 228.), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 214.), Sense::click());
     let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let active = r.hovered() || r.has_focus();
@@ -321,7 +335,10 @@ fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool
     ui.painter().rect(rect, 12., fill, line, StrokeKind::Inside);
     let art = Rect::from_min_size(rect.min + vec2(8., 8.), vec2(width - 16., 128.));
     ui.painter().rect_filled(art, 8., BG);
-    crate::widget::clock::thumbnail(ui, id, art);
+    match id {
+        "usage" => usage::thumbnail(ui, art),
+        _ => crate::widget::clock::thumbnail(ui, id, art),
+    }
     let p = ui.painter();
     let at = pos2(rect.left() + 16., art.bottom() + 12.);
     let title = theme::text(p, at, Align2::LEFT_TOP, label, theme::semibold(14.5), TEXT);
@@ -497,24 +514,13 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
 
         let values = shared.values(w, source);
         if m.id == "clock" {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t("Mặt đồng hồ")).color(TEXT));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for (face, label) in
-                        [("analog", t("Kim")), ("date", t("Kèm ngày")), ("minimal", t("Tối giản"))]
-                    {
-                        if theme::chip(ui, label, values.str("face") == face).clicked() {
-                            shared.edit(ui.ctx(), &m.id, |c| {
-                                c.copies
-                                    .entry(source.to_owned())
-                                    .or_default()
-                                    .values
-                                    .insert("face".into(), face.into());
-                            });
-                        }
-                    }
-                });
-            });
+            let faces = [("minimal", t("Tối giản")), ("date", t("Kèm ngày")), ("analog", t("Kim"))];
+            picker(shared, ui, (&m.id, source), &values, ("face", t("Mặt đồng hồ")), &faces);
+        } else if m.id == "usage" {
+            let id = (m.id.as_str(), source);
+            picker(shared, ui, id, &values, ("tool", t("Công cụ")), &usage::tools());
+            let period = ("period", t("Khoảng thời gian"));
+            picker(shared, ui, id, &values, period, &usage::periods());
         } else if m.id == "countdown" {
             heading(ui, t("Thời gian"));
             let mut cx = Cx {
@@ -571,6 +577,30 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
     });
 }
 
+/// Lựa chọn chính của một widget, đứng đầu trang tùy chỉnh.
+fn picker(
+    shared: &Shared,
+    ui: &mut Ui,
+    (id, source): (&str, &str),
+    values: &Values,
+    (key, label): (&str, &str),
+    options: &[(&str, &str)],
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(TEXT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            for &(value, label) in options.iter().rev() {
+                if theme::chip(ui, label, values.str(key) == value).clicked() {
+                    shared.edit(ui.ctx(), id, |c| {
+                        let item = c.copies.entry(source.to_owned()).or_default();
+                        item.values.insert(key.into(), value.into());
+                    });
+                }
+            }
+        });
+    });
+}
+
 /// Phần gắn thêm vào khung, bật tắt bằng ô ảnh thay vì một dòng cài đặt.
 const ADDONS: [&str; 2] = ["shape", "pet"];
 
@@ -621,6 +651,9 @@ fn relevant(key: &str, v: &Values) -> bool {
     match key {
         // Đã có ô bật tắt riêng.
         "shape" | "pet" => false,
+        // Đã có ở đầu trang.
+        "tool" | "period" => false,
+        "limits" => v.str("tool") == usage::Tool::Codex.id(),
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;

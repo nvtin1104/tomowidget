@@ -4,9 +4,12 @@
 //! có thể khai báo chúng trong file và chỉ cần một kiểu mới cài đặt trait [`Widget`].
 
 pub mod clock;
+pub mod usage;
 
 use crate::i18n::t;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Ui, Vec2};
+use crate::theme;
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{Color32, FontId, Galley, Painter, Pos2, Rect, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -311,11 +314,32 @@ pub trait Widget: Send + Sync {
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2;
 }
 
+/// Một dòng chữ, quá dài thì cắt bằng dấu ba chấm.
+fn truncated(p: &Painter, text: String, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text, font, color);
+    job.wrap = TextWrapping::truncate_at_width(width);
+    p.layout_job(job)
+}
+
+fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
+    let full = ui.max_rect();
+    let side = (cx.values.f32("scale") * 23.).clamp(18., 32.);
+    let rect = Rect::from_center_size(
+        full.right_top() + vec2(-side * 0.78, side * 0.78),
+        Vec2::splat(side),
+    );
+    if theme::icon_button(ui, rect, theme::Icon::Settings, t("Cài đặt"), theme::MUTED).clicked()
+    {
+        cx.actions.push(Action::OpenSettings);
+    }
+}
+
 /// Danh sách widget đi kèm app.
 pub fn registry() -> Vec<Arc<dyn Widget>> {
     [("clock", "Đồng hồ"), ("countdown", "Đếm ngược"), ("timer", "Đếm giờ")]
         .into_iter()
         .map(|(id, name)| Arc::new(clock::Clock::new(id, name)) as Arc<dyn Widget>)
+        .chain([Arc::new(usage::Usage::default()) as Arc<dyn Widget>])
         .collect()
 }
 
