@@ -1174,6 +1174,88 @@ mod tests {
     }
 
     #[test]
+    fn one_ready_app_is_enough_for_a_widget_with_many() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let mut app = App {
+            shared: Arc::new(Shared::new(
+                Config::default(),
+                PathBuf::new(),
+                vec![monitor("A", true)],
+            )),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            tray: None,
+            lang: Lang::Vi,
+        };
+        let shared = app.shared.clone();
+        let mut key = String::new();
+        shared.edit(&ctx, "limits", |c| {
+            key = c.add(config::CopyConfig { visible: true, ..Default::default() }, "Hạn mức AI")
+        });
+        *lock(&shared.focus) = Some(("limits".into(), key.clone()));
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 1900.))),
+                    ..Default::default()
+                },
+                |ui| crate::manager::show(&mut app, ui),
+            );
+            frame.textures_delta.clear();
+            let shapes = frame.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+                _ => None,
+            });
+            shapes.collect::<Vec<_>>()
+        };
+        // Bấm vào chữ nằm ngang hàng với `beside`, vì tên app còn có ở khung xem trước.
+        let mut click = |name: &str, beside: &str| {
+            draw(vec![]);
+            let texts = draw(vec![]);
+            let y = texts.iter().find(|(t, _)| t == beside).unwrap().1.center().y;
+            let near = |r: &Rect| (r.center().y - y).abs() < 6.;
+            let pos = texts.iter().find(|(t, r)| t == name && near(r)).unwrap().1.center();
+            for pressed in [true, false] {
+                let (button, modifiers) = (PointerButton::Primary, Default::default());
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton { pos, button, pressed, modifiers },
+                ]);
+            }
+            draw(vec![]);
+            draw(vec![]).into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+        };
+        // Trong test chỉ Codex sẵn sàng. Hai app kia có hướng dẫn riêng mà không chặn widget.
+        let steps = ["Thiết lập Claude Code", "Thiết lập Antigravity"];
+        let shows = |texts: &[String], name: &str| texts.iter().any(|t| t == name);
+        let texts = click("Nhiều app", "Công cụ");
+        assert!(steps.iter().all(|s| shows(&texts, s)), "{texts:?}");
+        assert!(!shows(&texts, "Cần thiết lập") && !shows(&texts, "Thiết lập Codex"));
+        assert_eq!(shared.shown_on("limits").len(), 1);
+        click("Hai vạch", "Kiểu hiển thị");
+        assert_eq!(shared.widget_config("limits").copies[&key].values["style"], "lines");
+
+        // Bỏ app duy nhất đã sẵn sàng thì cả widget phải chờ.
+        let texts = click("Codex", "App hiển thị");
+        assert!(steps.iter().all(|s| shows(&texts, s)) && shows(&texts, "Cần thiết lập"));
+        assert!(shared.shown_on("limits").is_empty());
+
+        // Bỏ hết thì chỉ còn lời nhắc, và vẫn thêm lại được.
+        click("Claude Code", "App hiển thị");
+        let texts = click("Antigravity", "App hiển thị");
+        assert!(shows(&texts, "Chọn ít nhất một app để widget hiện trên desktop."), "{texts:?}");
+        assert!(!steps.iter().any(|s| shows(&texts, s)));
+        assert!(shared.shown_on("limits").is_empty());
+        click("Codex", "App hiển thị");
+        assert_eq!(shared.shown_on("limits").len(), 1);
+    }
+
+    #[test]
     fn manager_lists_items_without_screen_controls() {
         use eframe::egui::{Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();

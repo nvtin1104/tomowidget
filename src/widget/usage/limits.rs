@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::cli::{self, Cli};
 use super::source::{self, Limit, Tool};
-use super::{PAD, setup, tools};
+use super::{PAD, logo, setup, tools};
 use crate::i18n::{self, t, tf};
 use crate::theme;
 use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -19,15 +19,42 @@ const WIDTH: f32 = 212.;
 
 /// Những gì làm widget phải vẽ lại: công cụ, phiên bản dữ liệu, đã thiết lập xong chưa, số cửa sổ
 /// đã đặt lại, và phút hiện tại không cần vì chỉ hiện giờ đặt lại.
-type Seen = (Tool, u64, bool, usize);
+type Seen = Vec<(Tool, u64, bool, usize)>;
+
+/// Giá trị của mục `tool` khi một widget theo dõi nhiều app.
+pub const MANY: &str = "many";
 
 #[derive(Default)]
 pub struct Limits {
     seen: Mutex<Option<Seen>>,
 }
 
-fn tool(v: &Values) -> Tool {
-    Tool::from_id(v.str("tool"))
+pub fn choices() -> Vec<(&'static str, &'static str)> {
+    tools().into_iter().chain([(MANY, t("Nhiều app"))]).collect()
+}
+
+pub fn is_many(v: &Values) -> bool {
+    v.str("tool") == MANY
+}
+
+/// Mục cài đặt giữ việc có chọn `tool` trong chế độ nhiều app hay không.
+pub fn app_key(tool: Tool) -> &'static str {
+    ["app_claude", "app_codex", "app_antigravity"][tool as usize]
+}
+
+/// Các công cụ widget theo dõi. Trống khi chọn nhiều app mà bỏ hết.
+pub fn chosen(v: &Values) -> Vec<Tool> {
+    if is_many(v) {
+        Tool::ALL.into_iter().filter(|&tool| v.bool(app_key(tool))).collect()
+    } else {
+        vec![Tool::from_id(v.str("tool"))]
+    }
+}
+
+/// Những công cụ được vẽ: bỏ qua app chưa thiết lập xong, trừ khi chưa app nào xong.
+fn shown(chosen: &[Tool], ready: impl Fn(Tool) -> bool) -> Vec<Tool> {
+    let done: Vec<_> = chosen.iter().copied().filter(|&tool| ready(tool)).collect();
+    if done.is_empty() { chosen.to_vec() } else { done }
 }
 
 /// Hạn mức hiện có, phiên bản của nó và lời báo khi không có số.
@@ -66,15 +93,12 @@ impl Widget for Limits {
 
     fn settings(&self) -> Vec<SettingGroup> {
         let styles = [("rings", t("Vòng tròn")), ("lines", t("Hai vạch"))];
+        let mut data = vec![SettingField::choice("tool", t("Công cụ"), &choices())];
+        data.extend(Tool::ALL.map(|tool| toggle(app_key(tool), tool.name(), true)));
+        data.push(SettingField::choice("style", t("Kiểu hiển thị"), &styles));
+        data.push(toggle("resets", t("Hiện giờ đặt lại"), true));
         vec![
-            SettingGroup::new(
-                t("Số liệu"),
-                vec![
-                    SettingField::choice("tool", t("Công cụ"), &tools()),
-                    SettingField::choice("style", t("Kiểu hiển thị"), &styles),
-                    toggle("resets", t("Hiện giờ đặt lại"), true),
-                ],
-            ),
+            SettingGroup::new(t("Số liệu"), data),
             SettingGroup::new(
                 t("Giao diện"),
                 vec![
@@ -95,17 +119,21 @@ impl Widget for Limits {
     }
 
     fn blocked(&self, values: &Values) -> bool {
-        !setup::ready(tool(values))
+        !chosen(values).into_iter().any(setup::ready)
     }
 
     fn tick(&self, values: &Values) -> Tick {
-        let tool = tool(values);
-        let (limits, version, _) = watch(tool);
         let now = Timestamp::now().as_second();
-        let reset = limits.iter().filter(|l| l.resets_at <= now).count();
-        let new = Some((tool, version, setup::ready(tool), reset));
+        let seen = |tool| {
+            let (limits, version, _) = watch(tool);
+            let reset = limits.iter().filter(|l| l.resets_at <= now).count();
+            (tool, version, setup::ready(tool), reset)
+        };
+        let new = Some(chosen(values).into_iter().map(seen).collect());
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        Tick { changed: std::mem::replace(&mut *seen, new) != new, sound: None }
+        let changed = *seen != new;
+        *seen = new;
+        Tick { changed, sound: None }
     }
 
     fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
@@ -169,20 +197,15 @@ struct Group {
     meters: Vec<Meter>,
 }
 
-struct View {
-    title: &'static str,
+/// Hạn mức của một công cụ.
+struct Section {
+    tool: Tool,
     groups: Vec<Group>,
     /// Hiện khi không có số.
     message: &'static str,
 }
 
-impl View {
-    fn read(v: &Values) -> Self {
-        let tool = tool(v);
-        let (limits, _, message) = watch(tool);
-        Self::new(tool, limits, message, &ZonedDateTime::now())
-    }
-
+impl Section {
     fn new(tool: Tool, mut limits: Vec<Limit>, message: &'static str, now: &ZonedDateTime) -> Self {
         limits.sort_by_key(|l| l.minutes);
         let mut groups: Vec<Group> = Vec::new();
@@ -193,9 +216,198 @@ impl View {
                 None => groups.push(Group { name: limit.group.clone(), meters: vec![meter] }),
             }
         }
-        Self { title: tool.name(), groups, message }
+        Self { tool, groups, message }
+    }
+}
+
+/// Một khối trong widget nhiều app. Công cụ có hai nhóm mô hình thì thành hai khối.
+struct Block<'a> {
+    tool: Tool,
+    name: String,
+    meters: &'a [Meter],
+    message: &'static str,
+}
+
+/// Cỡ của cặp vòng, tính ở tỉ lệ 1.
+#[derive(Clone, Copy)]
+struct Dial {
+    size: f32,
+    stroke: f32,
+    gap: f32,
+}
+
+const DIAL: Dial = Dial { size: 76., stroke: 6., gap: 2.5 };
+const SMALL_DIAL: Dial = Dial { size: 62., stroke: 5., gap: 2. };
+
+struct View {
+    sections: Vec<Section>,
+    many: bool,
+}
+
+impl View {
+    fn read(v: &Values) -> Self {
+        let chosen = chosen(v);
+        // Hỏi cả app chưa xong thiết lập, để biết lúc nào nó xong.
+        let all: Vec<_> = chosen.iter().map(|&tool| (tool, watch(tool))).collect();
+        let shown = shown(&chosen, setup::ready);
+        let now = ZonedDateTime::now();
+        let sections = all
+            .into_iter()
+            .filter(|(tool, _)| shown.contains(tool))
+            .map(|(tool, (limits, _, message))| Section::new(tool, limits, message, &now))
+            .collect();
+        Self { sections, many: is_many(v) }
     }
 
+    /// Đo, và vẽ nếu có `origin`. Trả về cỡ khung gồm cả lề.
+    fn lay_out(&self, p: &Painter, v: &Values, origin: Option<Pos2>) -> Vec2 {
+        match self.sections.as_slice() {
+            [one] if !self.many => one.lay_out(p, v, origin),
+            _ => self.lay_out_many(p, v, origin),
+        }
+    }
+
+    fn blocks(&self) -> Vec<Block<'_>> {
+        let mut all = Vec::new();
+        for Section { tool, groups, message } in &self.sections {
+            let name = tool.name().to_owned();
+            if groups.is_empty() {
+                all.push(Block { tool: *tool, name, meters: &[], message });
+                continue;
+            }
+            all.extend(groups.iter().map(|g| Block {
+                tool: *tool,
+                name: if g.name.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name} · {}", g.name)
+                },
+                meters: &g.meters,
+                message,
+            }));
+        }
+        all
+    }
+
+    /// Mỗi khối gồm tên app và mỗi cửa sổ một dòng; các cột thẳng hàng giữa mọi khối.
+    fn lay_out_many(&self, p: &Painter, v: &Values, origin: Option<Pos2>) -> Vec2 {
+        let s = v.f32("scale");
+        let (digits, label) = (v.color("digits"), v.color("label_color"));
+        let back = v.color("window.background");
+        let pad = PAD * s;
+        let at = origin.unwrap_or_default() + pad;
+        let draw = origin.is_some();
+        let put = |x: f32, y: f32, g: Arc<Galley>, c: Color32| {
+            if draw {
+                p.galley(pos2(x, y), g, c);
+            }
+        };
+        let line = |text: &str, size: f32, color| {
+            p.layout_no_wrap(text.to_owned(), theme::body(size * s), color)
+        };
+        let blocks = self.blocks();
+        if blocks.is_empty() {
+            let text = p.layout(
+                t("Chọn ít nhất một app").to_owned(),
+                theme::body(12. * s),
+                label,
+                WIDTH * s,
+            );
+            let height = text.size().y;
+            put(at.x, at.y, text, label);
+            return vec2(WIDTH * s, height) + pad * 2.;
+        }
+
+        let rings = v.str("style") != "lines";
+        let title = |b: &Block| p.layout_no_wrap(b.name.clone(), theme::semibold(12. * s), digits);
+        // Bề rộng từng cột: tên cửa sổ, giờ đặt lại, phần trăm.
+        let mut columns = [0_f32; 3];
+        for m in blocks.iter().flat_map(|b| b.meters) {
+            let reset = if v.bool("resets") { line(&m.reset, 10.5, label).size().x } else { 0. };
+            let wide = [
+                line(&m.label, 11.5, digits).size().x,
+                reset,
+                line(&m.percent, 13., digits).size().x,
+            ];
+            for (column, w) in columns.iter_mut().zip(wide) {
+                *column = column.max(w);
+            }
+        }
+        let gap = 10. * s;
+        let reset = if columns[1] > 0. { columns[1] + gap } else { 0. };
+        let dial = SMALL_DIAL.size * s;
+        // Phần đứng trước chữ: vòng ở kiểu vòng, logo cạnh tên ở kiểu vạch.
+        let beside = if rings { dial + 14. * s } else { 0. };
+        let icon = 18. * s;
+        let before = if rings { 0. } else { icon + 7. * s };
+        let dot = if rings { 12. * s } else { 0. };
+        let bar = 72. * s;
+        let row = dot + columns[0] + gap + reset + columns[2] + if rings { 0. } else { bar + gap };
+        let names = blocks.iter().map(|b| before + title(b).size().x).fold(0., f32::max);
+        let inner = row.max(names).max(WIDTH * s - beside);
+        let width = beside + inner;
+        let (left, right) = (at.x + beside, at.x + width);
+
+        let mut y = at.y;
+        for (i, b) in blocks.iter().enumerate() {
+            y += if i == 0 { 0. } else { 14. * s };
+            let name = title(b);
+            let head = if rings { name.size().y } else { name.size().y.max(icon) };
+            let rows: Vec<_> = b
+                .meters
+                .iter()
+                .map(|m| {
+                    let reset = v.bool("resets").then(|| line(&m.reset, 10.5, label));
+                    (line(&m.label, 11.5, digits), reset, line(&m.percent, 13., digits))
+                })
+                .collect();
+            let message = rows
+                .is_empty()
+                .then(|| p.layout(b.message.to_owned(), theme::body(11.5 * s), label, inner));
+            let text = head
+                + rows.iter().map(|r| 3. * s + r.2.size().y).sum::<f32>()
+                + message.as_ref().map_or(0., |m| 3. * s + m.size().y);
+            let height = if rings { text.max(dial) } else { text };
+            let mut top = y + (height - text) / 2.;
+            if draw && rings {
+                let c = pos2(at.x + dial / 2., y + height / 2.);
+                draw_dial(p, v, c, SMALL_DIAL, b.meters, b.tool);
+            } else if draw {
+                let c = pos2(at.x + icon / 2., top + head / 2.);
+                logo::draw(p, b.tool, c, icon * 0.72, back);
+            }
+            put(left + before, top + (head - name.size().y) / 2., name, digits);
+            top += head;
+            if let Some(message) = message {
+                put(left, top + 3. * s, message, label);
+            }
+            for (j, (name, reset_text, percent)) in rows.into_iter().enumerate() {
+                top += 3. * s;
+                let h = percent.size().y;
+                let middle = top + h / 2.;
+                let end = right - columns[2] - gap;
+                if draw && rings {
+                    p.circle_filled(pos2(left + 3. * s, middle), 3. * s, shade(v, j));
+                } else if draw {
+                    let start = left + columns[0] + gap;
+                    let size = vec2(end - reset - start, 6. * s);
+                    let track = Rect::from_min_size(pos2(start, middle - size.y / 2.), size);
+                    draw_bar(p, track, b.meters[j].used, shade(v, j));
+                }
+                put(left + dot, middle - name.size().y / 2., name, digits);
+                if let Some(g) = reset_text {
+                    put(end - g.size().x, middle - g.size().y / 2., g, label);
+                }
+                put(right - percent.size().x, top, percent, digits);
+                top += h;
+            }
+            y += height;
+        }
+        vec2(width, y - at.y) + pad * 2.
+    }
+}
+
+impl Section {
     /// Đo, và vẽ nếu có `origin`. Trả về cỡ khung gồm cả lề.
     fn lay_out(&self, p: &Painter, v: &Values, origin: Option<Pos2>) -> Vec2 {
         let s = v.f32("scale");
@@ -214,7 +426,7 @@ impl View {
 
         let mut width = WIDTH * s;
         let rings = v.str("style") != "lines";
-        let ring = 68. * s;
+        let ring = DIAL.size * s;
         let beside = ring + 14. * s;
         // Đo trước để khung nới ra khi bản dịch dài hơn.
         for m in self.groups.iter().flat_map(|g| &g.meters) {
@@ -228,10 +440,18 @@ impl View {
             });
         }
 
-        let title =
-            truncated(p, self.title.into(), theme::semibold(13. * s), digits, width - 20. * s);
-        let mut y = at.y + title.size().y;
-        put(at.x, at.y, title, digits);
+        // Kiểu vòng đã có logo ở giữa vòng, trừ khi chưa có số để vẽ vòng.
+        let icon = if rings && !self.groups.is_empty() { 0. } else { 18. * s };
+        let before = if icon > 0. { icon + 7. * s } else { 0. };
+        let name = self.tool.name().to_owned();
+        let title = truncated(p, name, theme::semibold(13. * s), digits, width - 20. * s - before);
+        let head = title.size().y.max(icon);
+        let mut y = at.y + head;
+        if draw && icon > 0. {
+            let c = pos2(at.x + icon / 2., at.y + head / 2.);
+            logo::draw(p, self.tool, c, icon * 0.72, v.color("window.background"));
+        }
+        put(at.x + before, at.y + (head - title.size().y) / 2., title, digits);
         if self.groups.is_empty() {
             let text = p.layout(self.message.to_owned(), theme::body(12. * s), label, width);
             y += 6. * s;
@@ -265,14 +485,7 @@ impl View {
                     let size = vec2(width, 6. * s);
                     let track = Rect::from_min_size(pos2(at.x, y + height + 3. * s), size);
                     if draw {
-                        let round = track.height() / 2.;
-                        let c = shade(v, j);
-                        p.rect_filled(track, round, theme::tint(c, 0.18));
-                        if m.used > 0. {
-                            let mut fill = track;
-                            fill.set_width((width * m.used).max(track.height()));
-                            p.rect_filled(fill, round, c);
-                        }
+                        draw_bar(p, track, m.used, shade(v, j));
                     }
                     y = track.bottom();
                 }
@@ -296,14 +509,7 @@ impl View {
             let height = ring.max(text);
             if draw {
                 let c = pos2(at.x + ring / 2., y + height / 2.);
-                let stroke = 7. * s;
-                for (j, m) in group.meters.iter().enumerate() {
-                    let out = (group.meters.len() - 1 - j) as f32;
-                    let radius = ring / 2. - stroke / 2. - out * (stroke + 3. * s);
-                    if radius > stroke {
-                        arc(p, c, radius, stroke, m.used, shade(v, j));
-                    }
-                }
+                draw_dial(p, v, c, DIAL, &group.meters, self.tool);
             }
             let mut row = y + (height - text) / 2.;
             for (j, (name, percent, reset)) in rows.into_iter().enumerate() {
@@ -326,6 +532,35 @@ impl View {
             y += height;
         }
         vec2(width, y - at.y) + pad * 2.
+    }
+}
+
+/// Các vòng lồng nhau, vòng trong là cửa sổ ngắn, và logo ở giữa. Chưa có số thì vẽ vòng trống.
+fn draw_dial(p: &Painter, v: &Values, c: Pos2, dial: Dial, meters: &[Meter], tool: Tool) {
+    let s = v.f32("scale");
+    let Dial { size, stroke, gap } = dial;
+    let count = meters.len().max(1);
+    let radius = |j: usize| size / 2. - stroke / 2. - (count - 1 - j) as f32 * (stroke + gap);
+    for j in 0..count {
+        if radius(j) > stroke {
+            let used = meters.get(j).map_or(0., |m| m.used);
+            arc(p, c, radius(j) * s, stroke * s, used, shade(v, j));
+        }
+    }
+    // Một vòng hay hai vòng thì logo vẫn cùng cỡ.
+    let room = size / 2. - count.max(2) as f32 * (stroke + gap) + gap;
+    if room > stroke {
+        logo::draw(p, tool, c, room * s, v.color("window.background"));
+    }
+}
+
+fn draw_bar(p: &Painter, track: Rect, used: f32, color: Color32) {
+    let round = track.height() / 2.;
+    p.rect_filled(track, round, theme::tint(color, 0.18));
+    if used > 0. {
+        let mut fill = track;
+        fill.set_width((track.width() * used).max(track.height()));
+        p.rect_filled(fill, round, color);
     }
 }
 
@@ -391,8 +626,8 @@ mod tests {
             limit("Gemini", 300, 2., 0),
             limit("Claude, GPT", 300, 3., 0),
         ];
-        let view = View::new(Tool::Antigravity, all, "", &ZonedDateTime::now());
-        let read: Vec<_> = view
+        let section = Section::new(Tool::Antigravity, all, "", &ZonedDateTime::now());
+        let read: Vec<_> = section
             .groups
             .iter()
             .map(|g| (g.name.as_str(), g.meters.iter().map(|m| m.percent.as_str()).collect()))
@@ -400,5 +635,68 @@ mod tests {
         let wanted: Vec<(&str, Vec<&str>)> =
             vec![("Gemini", vec!["2%", "1%"]), ("Claude, GPT", vec!["3%"])];
         assert_eq!(read, wanted);
+    }
+
+    fn values(stored: &[(&str, Value)]) -> Values {
+        let stored = stored.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+        Values::resolve(&crate::widget::all_settings(&Limits::default()), &stored)
+    }
+
+    #[test]
+    fn one_tool_or_a_chosen_few() {
+        use Tool::{Antigravity, Claude, Codex};
+        // Cấu hình cũ chỉ có `tool`, hoặc không có gì.
+        assert_eq!(chosen(&values(&[])), [Claude]);
+        assert_eq!(chosen(&values(&[("tool", "codex".into())])), [Codex]);
+        assert_eq!(chosen(&values(&[("tool", "lạ".into())])), [Claude]);
+
+        let many = ("tool", Value::from(MANY));
+        assert_eq!(chosen(&values(std::slice::from_ref(&many))), Tool::ALL);
+        let two = [many.clone(), ("app_codex", false.into())];
+        assert_eq!(chosen(&values(&two)), [Claude, Antigravity]);
+        let none = [
+            many,
+            ("app_claude", false.into()),
+            ("app_codex", false.into()),
+            ("app_antigravity", false.into()),
+        ];
+        assert_eq!(chosen(&values(&none)), []);
+        assert!(Limits::default().blocked(&values(&none)));
+        // Lựa chọn app không ảnh hưởng tới widget một công cụ.
+        assert_eq!(chosen(&values(&none[1..])), [Claude]);
+    }
+
+    #[test]
+    fn apps_that_are_not_set_up_do_not_hide_the_others() {
+        use Tool::{Antigravity, Claude, Codex};
+        assert_eq!(shown(&Tool::ALL, |tool| tool != Claude), [Codex, Antigravity]);
+        assert_eq!(shown(&[Claude, Codex], |_| false), [Claude, Codex]);
+        // Trong test chỉ Codex được coi là sẵn sàng, vì không CLI nào được tìm thấy.
+        let many = ("tool", Value::from(MANY));
+        assert!(!Limits::default().blocked(&values(std::slice::from_ref(&many))));
+        assert!(Limits::default().blocked(&values(&[many, ("app_codex", false.into())])));
+    }
+
+    #[test]
+    fn every_model_group_gets_its_own_block() {
+        let now = ZonedDateTime::now();
+        let both = vec![limit("Gemini", 300, 2., 0), limit("Claude, GPT", 300, 3., 0)];
+        let view = View {
+            sections: vec![
+                Section::new(Tool::Codex, vec![limit("", 300, 1., 0)], "", &now),
+                Section::new(Tool::Antigravity, both, "", &now),
+                Section::new(Tool::Claude, vec![], "chờ", &now),
+            ],
+            many: true,
+        };
+        let blocks = view.blocks();
+        let names: Vec<_> = blocks.iter().map(|b| (b.name.as_str(), b.meters.len())).collect();
+        let wanted = [
+            ("Codex", 1),
+            ("Antigravity · Gemini", 1),
+            ("Antigravity · Claude, GPT", 1),
+            ("Claude Code", 0),
+        ];
+        assert_eq!(names, wanted);
     }
 }

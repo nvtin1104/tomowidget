@@ -3744,6 +3744,7 @@ dependencies = [
  "auto-launch",
  "directories",
  "eframe",
+ "image",
  "jiff",
  "memchr",
  "memmap2",

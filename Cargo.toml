@@ -9,6 +9,8 @@ auto-launch = "0.6.1"
 directories = "6.0.0"
 # glow chứ không phải wgpu: trên Windows, wgpu vẽ nền đặc cho các viewport con trong suốt.
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+# Giải mã logo PNG; eframe đã kéo sẵn bản này.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 memmap2 = "0.9.12"

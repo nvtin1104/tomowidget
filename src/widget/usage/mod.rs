@@ -5,6 +5,7 @@ mod claude;
 mod cli;
 mod codex;
 pub mod limits;
+mod logo;
 pub mod setup;
 mod source;
 

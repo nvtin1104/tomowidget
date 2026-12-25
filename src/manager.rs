@@ -70,7 +70,8 @@ fn entries(shared: &Shared) -> Vec<Entry> {
                 "usage" | "limits" => {
                     let tool = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
                     let icon = if id == "usage" { Icon::Usage } else { Icon::Limits };
-                    (usage::Tool::from_id(tool).name(), icon)
+                    let many = id == "limits" && tool == usage::limits::MANY;
+                    (if many { t("Nhiều app") } else { usage::Tool::from_id(tool).name() }, icon)
                 }
                 _ => (t("Đếm giờ"), Icon::Timer),
             };
@@ -543,7 +544,12 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             picker(shared, ui, (&m.id, source), &values, ("face", t("Mặt đồng hồ")), &faces);
         } else if ["usage", "limits"].contains(&m.id.as_str()) {
             let id = (m.id.as_str(), source);
-            picker(shared, ui, id, &values, ("tool", t("Công cụ")), &usage::tools());
+            let limits = m.id == "limits";
+            let tools = if limits { usage::limits::choices() } else { usage::tools().to_vec() };
+            picker(shared, ui, id, &values, ("tool", t("Công cụ")), &tools);
+            if limits && usage::limits::is_many(&values) {
+                apps(shared, ui, id, &values);
+            }
             // Số liệu đọc ở luồng nền, và mục đang ẩn thì không ai báo vẽ lại.
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         } else if m.id == "countdown" {
@@ -560,8 +566,19 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 shared.state_changed(ui.ctx());
             }
         }
-        if w.blocked(&values) {
-            setup(ui, usage::Tool::from_id(values.str("tool")));
+        let blocked = w.blocked(&values);
+        if m.id == "limits" {
+            let chosen = usage::limits::chosen(&values);
+            for &tool in chosen.iter().filter(|&&tool| !usage::setup::ready(tool)) {
+                let title = if usage::limits::is_many(&values) {
+                    tf("Thiết lập {}", tool.name())
+                } else {
+                    t("Cần thiết lập").to_owned()
+                };
+                ui.push_id(tool.id(), |ui| setup(ui, tool, &title, blocked));
+            }
+        }
+        if blocked {
             ui.disable();
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
@@ -631,6 +648,35 @@ fn picker(
     });
 }
 
+/// Các app cùng hiện trong một widget hạn mức, bấm để thêm hoặc bỏ.
+fn apps(shared: &Shared, ui: &mut Ui, (id, source): (&str, &str), values: &Values) {
+    let none = usage::limits::chosen(values).is_empty();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t("App hiển thị")).color(TEXT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            for tool in usage::Tool::ALL.into_iter().rev() {
+                let key = usage::limits::app_key(tool);
+                let on = values.bool(key);
+                let hint = if on {
+                    t("Bấm để bỏ khỏi widget")
+                } else {
+                    t("Bấm để thêm vào widget")
+                };
+                if theme::chip(ui, tool.name(), on).on_hover_text(hint).clicked() {
+                    shared.edit(ui.ctx(), id, |c| {
+                        let item = c.copies.entry(source.to_owned()).or_default();
+                        item.values.insert(key.into(), (!on).into());
+                    });
+                }
+            }
+        });
+    });
+    if none {
+        let hint = t("Chọn ít nhất một app để widget hiện trên desktop.");
+        ui.label(RichText::new(hint).size(12.).color(MUTED));
+    }
+}
+
 /// Phần gắn thêm vào khung, bật tắt bằng ô ảnh thay vì một dòng cài đặt.
 const ADDONS: [&str; 2] = ["shape", "pet"];
 
@@ -677,11 +723,16 @@ fn chosen(v: &Values, key: &str) -> bool {
 }
 
 /// Những bước phải làm trước khi bật được widget, mỗi bước một lệnh chạy bằng một lần bấm.
-fn setup(ui: &mut Ui, tool: usage::Tool) {
-    heading(ui, t("Cần thiết lập"));
+/// `blocked` là cả widget đang chờ, không chỉ app này.
+fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
+    heading(ui, title);
     theme::card().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        let about = t("Làm xong các bước dưới đây thì widget tự hiện. Lệnh chạy trong cửa sổ PowerShell riêng.");
+        let about = if blocked {
+            t("Làm xong các bước dưới đây thì widget tự hiện. Lệnh chạy trong cửa sổ PowerShell riêng.")
+        } else {
+            t("Làm xong các bước dưới đây thì app này tự hiện trong widget. Lệnh chạy trong cửa sổ PowerShell riêng.")
+        };
         ui.add(egui::Label::new(RichText::new(about).size(12.).color(MUTED)).wrap());
         let mut waiting = false;
         for (i, step) in usage::setup::steps(tool).iter().enumerate() {
@@ -740,7 +791,7 @@ fn relevant(key: &str, v: &Values) -> bool {
         // Đã có ô bật tắt riêng.
         "shape" | "pet" => false,
         // Đã có ở đầu trang.
-        "tool" => false,
+        "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;

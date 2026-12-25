@@ -54,9 +54,11 @@ Bộ đọc nằm trong `src/widget/usage/`, mỗi nguồn cài đặt trait `Re
 
 ### Hạn mức AI
 
-Phần đã dùng của hạn mức 5 giờ và tuần, vẽ thành hai **vòng tròn** lồng nhau (vòng trong là 5 giờ) hoặc **hai vạch** riêng. Antigravity tính riêng hai nhóm mô hình, Gemini và Claude/GPT, nên có hai cặp.
+Phần đã dùng của hạn mức 5 giờ và tuần, vẽ thành hai **vòng tròn** lồng nhau (vòng trong là 5 giờ) hoặc **hai vạch** riêng. Antigravity tính riêng hai nhóm mô hình, Gemini và Claude/GPT, nên có hai cặp. Logo của công cụ nằm giữa vòng, hoặc cạnh tên ở kiểu vạch.
 
-Khi còn thiếu điều kiện, widget không hiện trên desktop và công tắc bị khóa. Trang tùy chỉnh liệt kê các bước còn lại, mỗi bước có nút **Chạy** để mở lệnh trong cửa sổ PowerShell riêng, và nút **Sao chép**. Làm xong thì widget tự hiện.
+Chọn **Nhiều app** ở mục **Công cụ** để theo dõi nhiều công cụ trong một widget, rồi bấm từng tên ở **App hiển thị** để thêm hoặc bỏ. App nào chưa thiết lập xong thì chưa có trong widget, các app còn lại vẫn hiện. Bỏ hết thì widget không hiện cho tới khi bạn chọn lại ít nhất một app.
+
+Khi chưa có công cụ nào sẵn sàng, widget không hiện trên desktop và công tắc bị khóa. Trang tùy chỉnh liệt kê các bước còn lại, mỗi bước có nút **Chạy** để mở lệnh trong cửa sổ PowerShell riêng, và nút **Sao chép**. Làm xong thì widget tự hiện.
 
 | Công cụ | Cần có | Nguồn |
 |---|---|---|
@@ -65,6 +67,8 @@ Khi còn thiếu điều kiện, widget không hiện trên desktop và công t�
 | Codex | đã dùng ít nhất một lần | nhật ký của lần Codex chạy gần nhất |
 
 CLI tự kết nối tới máy chủ của hãng và không gửi tin nhắn nên không tốn token; TomoWidget không đọc thông tin đăng nhập. `get_usage` còn là thử nghiệm nên bản CLI sau có thể đổi.
+
+Logo nằm ở `assets/logos`, lấy từ ứng dụng chính thức của từng hãng. Nguồn và điều khoản nhãn hiệu ghi trong [assets/logos/README.md](assets/logos/README.md); đọc phần đó trước khi phát hành app.
 
 ### Add-on
 
