@@ -1,11 +1,16 @@
-TomoWidget now runs on Linux.
+The music player gets a new set of looks.
 
 ## What's new
 
-- **Linux version.** All six widgets are available: clock, countdown, stopwatch, music player with lyrics, AI tokens and AI limits. This is the first Linux release. It has been tested on a virtual X11 screen, but not yet on GNOME, KDE or a real Wayland desktop.
-- **Fixed:** quick clicks on the sound wave sometimes did not move the song to that point. This affected Windows too.
+- **Ten new music templates:** Big cover, Waves, Aurora, Halo, Vinyl, Cassette, Minimal, Lyrics, Neon and Night. The four earlier templates are still there.
+- **Mix your own.** Six layouts, seven wave styles, three seek bars and four backgrounds, plus cover shape, font and accent color. Pick styles from pictures that use your widget's colors.
+- **Sharper covers.** Browsers on Windows only provide very small covers. They are now smoothed instead of breaking into blocks. Fine detail missing from the original cannot be restored.
+- **Shorter countdowns.** A countdown under an hour shows `30:00` instead of `00:30:00`. You can choose the full format in the widget's settings.
+- **Slower spinning covers.** One turn now takes 20 seconds instead of 12.
 
-Windows users can replace the old files. Settings and alarms are kept.
+Settings and alarms are kept, and existing music widgets keep their look. On Windows, quit TomoWidget from the tray icon, then replace the old files.
+
+On Linux, the new styles have been tested on a virtual X11 screen, but not yet on GNOME, KDE or a real Wayland desktop.
 
 ## Install
 

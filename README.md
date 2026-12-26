@@ -2,7 +2,7 @@
 
 **Desktop widgets for Windows and Linux: clocks, timers, a music player, and usage tracking for AI coding tools.**
 
-Version 0.2.0 · Windows and Linux · [System design](docs/DESIGN.md) · [License](LICENSE)
+Version 0.3.0 · Windows and Linux · [System design](docs/DESIGN.md) · [License](LICENSE)
 
 TomoWidget puts small glass panels on your desktop. Place as many as you like on any screen, style each one separately, and manage them all from one window. It is written in Rust with [egui](https://github.com/emilk/egui).
 
@@ -43,7 +43,7 @@ TomoWidget needs a 64-bit x86 computer with glibc 2.35 or later, such as Ubuntu 
 On Ubuntu, Debian and related systems, install the `.deb` file, then open TomoWidget from the app menu:
 
 ```bash
-sudo apt install ./TomoWidget-0.2.0-linux-x64.deb
+sudo apt install ./TomoWidget-0.3.0-linux-x64.deb
 ```
 
 On other systems, extract the `.tar.gz` file to a folder you will keep and run `tomowidget`. It uses ALSA, OpenGL and X11 libraries that most desktops already have. Install Noto Sans if text shows as boxes, and Noto Sans CJK for Chinese, Korean and Japanese.
