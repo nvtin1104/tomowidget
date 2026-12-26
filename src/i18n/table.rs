@@ -264,6 +264,7 @@ pub const TABLE: &[[&str; 6]] = &[
     ["Thiết lập {}", "Set up {}", "Configurar {}", "设置 {}", "{} 설정", "{} の設定"],
     ["Làm xong các bước dưới đây thì app này tự hiện trong widget. Lệnh chạy trong cửa sổ PowerShell riêng.", "This app appears in the widget once these steps are done. Commands run in their own PowerShell window.", "Esta app aparece en el widget al completar estos pasos. Los comandos se ejecutan en su propia ventana de PowerShell.", "完成以下步骤后，此应用会自动显示在小组件中。命令在单独的 PowerShell 窗口中运行。", "아래 단계를 마치면 이 앱이 위젯에 자동으로 나타납니다. 명령은 별도의 PowerShell 창에서 실행됩니다.", "以下の手順が終わるとこのアプリがウィジェットに表示されます。コマンドは別の PowerShell ウィンドウで実行されます。"],
     ["Hai vạch", "Two bars", "Dos barras", "双条", "막대 두 개", "2本のバー"],
+    ["Hiện hạn mức Claude, GPT của Antigravity", "Show Antigravity's Claude and GPT limits", "Mostrar límites de Claude y GPT de Antigravity", "显示 Antigravity 的 Claude、GPT 额度", "Antigravity의 Claude, GPT 한도 표시", "Antigravity の Claude・GPT 上限を表示"],
     ["Hiện giờ đặt lại", "Show reset time", "Mostrar hora de reinicio", "显示重置时间", "초기화 시간 표시", "リセット時刻を表示"],
     ["Màu hạn mức 5 giờ", "5-hour limit color", "Color del límite de 5 horas", "5 小时额度颜色", "5시간 한도 색상", "5時間上限の色"],
     ["Màu hạn mức tuần", "Weekly limit color", "Color del límite semanal", "每周额度颜色", "주간 한도 색상", "週間上限の色"],

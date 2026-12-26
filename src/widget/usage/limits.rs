@@ -24,6 +24,11 @@ type Seen = Vec<(Tool, u64, bool, usize)>;
 /// Giá trị của mục `tool` khi một widget theo dõi nhiều app.
 pub const MANY: &str = "many";
 
+/// Giá trị của mục `style` khi chỉ hiện các cặp vòng xếp thành hàng ngang, không có chữ.
+pub const DIALS: &str = "dials";
+/// Mục cài đặt giữ việc có hiện hạn mức các mô hình không phải Gemini của Antigravity.
+pub const OTHER_MODELS: &str = "antigravity_others";
+
 #[derive(Default)]
 pub struct Limits {
     seen: Mutex<Option<Seen>>,
@@ -55,6 +60,13 @@ pub fn chosen(v: &Values) -> Vec<Tool> {
 fn shown(chosen: &[Tool], ready: impl Fn(Tool) -> bool) -> Vec<Tool> {
     let done: Vec<_> = chosen.iter().copied().filter(|&tool| ready(tool)).collect();
     if done.is_empty() { chosen.to_vec() } else { done }
+}
+
+/// Người dùng có muốn thấy hạn mức này không.
+fn wanted(v: &Values, tool: Tool, limit: &Limit) -> bool {
+    let group = limit.group.to_lowercase();
+    let other = tool == Tool::Antigravity && (group.contains("claude") || group.contains("gpt"));
+    !other || v.bool(OTHER_MODELS)
 }
 
 /// Hạn mức hiện có, phiên bản của nó và lời báo khi không có số.
@@ -92,9 +104,10 @@ impl Widget for Limits {
     }
 
     fn settings(&self) -> Vec<SettingGroup> {
-        let styles = [("rings", t("Vòng tròn")), ("lines", t("Hai vạch"))];
+        let styles = [("rings", t("Vòng tròn")), ("lines", t("Hai vạch")), (DIALS, t("Tối giản"))];
         let mut data = vec![SettingField::choice("tool", t("Công cụ"), &choices())];
         data.extend(Tool::ALL.map(|tool| toggle(app_key(tool), tool.name(), true)));
+        data.push(toggle(OTHER_MODELS, t("Hiện hạn mức Claude, GPT của Antigravity"), true));
         data.push(SettingField::choice("style", t("Kiểu hiển thị"), &styles));
         data.push(toggle("resets", t("Hiện giờ đặt lại"), true));
         vec![
@@ -254,7 +267,10 @@ impl View {
         let sections = all
             .into_iter()
             .filter(|(tool, _)| shown.contains(tool))
-            .map(|(tool, (limits, _, message))| Section::new(tool, limits, message, &now))
+            .map(|(tool, (mut limits, _, message))| {
+                limits.retain(|limit| wanted(v, tool, limit));
+                Section::new(tool, limits, message, &now)
+            })
             .collect();
         Self { sections, many: is_many(v) }
     }
@@ -262,6 +278,7 @@ impl View {
     /// Đo, và vẽ nếu có `origin`. Trả về cỡ khung gồm cả lề.
     fn lay_out(&self, p: &Painter, v: &Values, origin: Option<Pos2>) -> Vec2 {
         match self.sections.as_slice() {
+            [_, ..] if v.str("style") == DIALS => self.lay_out_dials(p, v, origin),
             [one] if !self.many => one.lay_out(p, v, origin),
             _ => self.lay_out_many(p, v, origin),
         }
@@ -287,6 +304,22 @@ impl View {
             }));
         }
         all
+    }
+
+    /// Chỉ các cặp vòng, xếp thành một hàng ngang.
+    fn lay_out_dials(&self, p: &Painter, v: &Values, origin: Option<Pos2>) -> Vec2 {
+        let s = v.f32("scale");
+        let (dial, gap, pad) = (SMALL_DIAL.size * s, 12. * s, Vec2::splat(12. * s));
+        let blocks = self.blocks();
+        if let Some(origin) = origin {
+            let first = origin + pad + Vec2::splat(dial / 2.);
+            for (i, b) in blocks.iter().enumerate() {
+                let c = first + vec2(i as f32 * (dial + gap), 0.);
+                draw_dial(p, v, c, SMALL_DIAL, b.meters, b.tool);
+            }
+        }
+        let count = blocks.len() as f32;
+        vec2(count * dial + (count - 1.) * gap, dial) + pad * 2.
     }
 
     /// Mỗi khối gồm tên app và mỗi cửa sổ một dòng; các cột thẳng hàng giữa mọi khối.
@@ -675,6 +708,44 @@ mod tests {
         let many = ("tool", Value::from(MANY));
         assert!(!Limits::default().blocked(&values(std::slice::from_ref(&many))));
         assert!(Limits::default().blocked(&values(&[many, ("app_codex", false.into())])));
+    }
+
+    #[test]
+    fn other_models_of_antigravity_can_be_hidden() {
+        let all = [limit("Gemini", 300, 2., 0), limit("Claude, GPT", 300, 3., 0)];
+        let kept = |v: &Values, tool| {
+            let kept = all.iter().filter(|l| wanted(v, tool, l));
+            kept.map(|l| l.group.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(&values(&[]), Tool::Antigravity), ["Gemini", "Claude, GPT"]);
+        let hidden = values(&[(OTHER_MODELS, false.into())]);
+        assert_eq!(kept(&hidden, Tool::Antigravity), ["Gemini"]);
+        assert_eq!(kept(&hidden, Tool::Claude), ["Gemini", "Claude, GPT"]);
+        // Hạn mức của chính Claude Code không có tên nhóm.
+        assert!(wanted(&hidden, Tool::Claude, &limit("", 300, 1., 0)));
+    }
+
+    #[test]
+    fn minimal_style_is_one_row_of_dials() {
+        use eframe::egui::{Context, RawInput};
+        let now = ZonedDateTime::now();
+        let sections = |tools: &[Tool]| {
+            let new = |&tool| Section::new(tool, vec![limit("", 300, 40., 0)], "", &now);
+            tools.iter().map(new).collect()
+        };
+        let one = View { sections: sections(&[Tool::Codex]), many: false };
+        let three = View { sections: sections(&Tool::ALL), many: true };
+        let v = values(&[("style", DIALS.into())]);
+        let ctx = Context::default();
+        let mut sizes = Vec::new();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            sizes = [&one, &three].map(|view| view.lay_out(ui.painter(), &v, None)).to_vec();
+            assert_eq!(three.lay_out(ui.painter(), &v, Some(Pos2::ZERO)), sizes[1]);
+        });
+        output.textures_delta.clear();
+        assert_eq!(sizes[0], Vec2::splat(86.));
+        assert_eq!(sizes[1], vec2(86. + 2. * 74., 86.));
+        assert!(!output.shapes.iter().any(|s| matches!(s.shape, Shape::Text(_))));
     }
 
     #[test]

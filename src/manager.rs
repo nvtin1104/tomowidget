@@ -799,6 +799,9 @@ fn relevant(key: &str, v: &Values) -> bool {
         "shape" | "pet" => false,
         // Đã có ở đầu trang.
         "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
+        usage::limits::OTHER_MODELS => usage::limits::chosen(v).contains(&usage::Tool::Antigravity),
+        // Kiểu chỉ có vòng thì không có chữ nào.
+        "resets" | "digits" | "label_color" if v.str("style") == usage::limits::DIALS => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;

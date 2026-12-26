@@ -115,7 +115,7 @@ Files are only read, and credentials are never opened. Usage on other computers 
 
 ### AI limits
 
-Shows the 5-hour and weekly limits as rings or bars, for one tool or several. Antigravity reports two model groups, so it has two pairs.
+Shows the 5-hour and weekly limits as rings or bars, for one tool or several. The minimal style shows only the rings, side by side, with no text. Antigravity reports two model groups, so it has two pairs; the Claude and GPT pair can be hidden.
 
 | Tool | Requires | Source |
 |---|---|---|
