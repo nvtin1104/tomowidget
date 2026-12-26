@@ -9,7 +9,8 @@ use crate::widget::{music, usage};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Id, Layout, Mesh, Panel, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, pos2, vec2,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportCommand, pos2,
+    vec2,
 };
 use serde_json::Value;
 
@@ -619,6 +620,21 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                         continue;
                     }
                     ui.push_id((&m.id, source, &f.key), |ui| {
+                        if let (Some(height), FieldKind::Choice(options)) =
+                            (w.pictured(&f.key), &f.kind)
+                        {
+                            ui.add_space(6.);
+                            ui.label(RichText::new(&f.label).color(MUTED));
+                            ui.add_space(2.);
+                            if let Some(new) = pictures(ui, w, &f.key, height, options, &values) {
+                                shared.edit(ui.ctx(), &m.id, |c| {
+                                    let target = c.copies.get_mut(source).unwrap();
+                                    target.values.insert(f.key.clone(), new);
+                                });
+                            }
+                            ui.add_space(8.);
+                            return;
+                        }
                         ui.horizontal(|ui| {
                             ui.set_min_height(30.);
                             ui.label(RichText::new(&f.label).color(MUTED));
@@ -827,7 +843,7 @@ fn animal_cards(
         for (animal, label) in options {
             let on = animal == values.str("shape");
             look.set("shape", animal.clone());
-            if preview_card(ui, width, label, on, |ui, art, hover| {
+            if preview_card(ui, vec2(width, CARD_HEIGHT), label, on, |ui, art, hover| {
                 crate::widget::clock::animal_sample(ui, art, &look, hover);
             }) && !on
             {
@@ -900,9 +916,15 @@ fn templates(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for (template, selected, look) in &options {
-                if preview_card(ui, width, &template.name, *selected, |ui, art, _| {
-                    w.sample(ui, art, look);
-                }) {
+                if preview_card(
+                    ui,
+                    vec2(width, CARD_HEIGHT),
+                    &template.name,
+                    *selected,
+                    |ui, art, _| {
+                        w.sample(ui, art, look);
+                    },
+                ) {
                     shared.edit(ui.ctx(), &id, |c| {
                         if let Some(item) = c.copies.get_mut(source) {
                             template.apply(&own, &mut item.values);
@@ -914,14 +936,57 @@ fn templates(
     });
 }
 
+/// Các lựa chọn dưới dạng thẻ có hình, bốn thẻ một hàng.
+fn pictures(
+    ui: &mut Ui,
+    w: &dyn Widget,
+    key: &str,
+    height: f32,
+    options: &[(String, String)],
+    values: &Values,
+) -> Option<Value> {
+    const COLUMNS: usize = 4;
+    let current = values.str(key);
+    let gaps = CARD_GAP * (COLUMNS - 1) as f32;
+    let width = ((ui.available_width() - gaps) / COLUMNS as f32).floor();
+    let shown: Vec<_> = options
+        .iter()
+        .filter(|(value, _)| value == current || music::offered(key, value, values))
+        .collect();
+    let mut picked = None;
+    ui.spacing_mut().item_spacing = vec2(CARD_GAP, CARD_GAP);
+    for row in shown.chunks(COLUMNS) {
+        ui.horizontal(|ui| {
+            for (value, label) in row {
+                let on = value == current;
+                let size = vec2(width, height + CARD_TEXT);
+                if preview_card(ui, size, label, on, |ui, art, _| {
+                    let mut look = values.clone();
+                    look.set(key, value.clone());
+                    w.choice_sample(ui, art, key, &look);
+                }) && !on
+                {
+                    picked = Some(value.clone().into());
+                }
+            }
+        });
+    }
+    picked
+}
+
+/// Phần của thẻ nằm ngoài hình: lề và tên.
+const CARD_TEXT: f32 = 44.;
+/// Cỡ thẻ của mẫu có sẵn và add-on.
+const CARD_HEIGHT: f32 = 100.;
+
 fn preview_card(
     ui: &mut Ui,
-    width: f32,
+    size: Vec2,
     name: &str,
     selected: bool,
     paint: impl FnOnce(&Ui, Rect, bool),
 ) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 100.), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     if !ui.is_rect_visible(rect) {
@@ -934,7 +999,7 @@ fn preview_card(
         _ => theme::hairline(),
     };
     ui.painter().rect(rect, theme::RADIUS, CARD, line, StrokeKind::Inside);
-    let art = Rect::from_min_size(rect.min + vec2(4., 4.), vec2(width - 8., 68.));
+    let art = Rect::from_min_size(rect.min + vec2(4., 4.), size - vec2(8., 32.));
     ui.painter().rect_filled(art, 5., Color32::from_gray(0x3A));
     paint(ui, art.shrink(6.), active);
     let at = pos2(rect.center().x, (art.bottom() + rect.bottom()) / 2.);

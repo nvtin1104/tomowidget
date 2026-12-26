@@ -7,6 +7,7 @@ mod lyrics;
 mod session;
 mod settings;
 mod spectrum;
+mod tape;
 mod wave;
 mod web;
 
@@ -22,7 +23,7 @@ use eframe::egui::{
 use lyrics::{Lookup, Lyrics};
 use serde_json::Value;
 use session::{Command, Playing, Track};
-pub use settings::relevant;
+pub use settings::{offered, relevant};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -43,10 +44,10 @@ const BRIEF: f32 = 24.;
 /// Chiều cao một dòng lời so với cỡ chữ.
 const LINE: f32 = 1.65;
 /// Số giây ảnh bìa xoay hết một vòng.
-const TURN: f32 = 12.;
-/// Đĩa than quay 33⅓ vòng một phút.
-const RECORD_TURN: f32 = 1.8;
-const REEL_TURN: f32 = 3.;
+const TURN: f32 = 20.;
+/// Đĩa than thật quay một vòng 1,8 giây, nhưng ở góc màn hình thì nhanh như vậy gây rối mắt.
+const RECORD_TURN: f32 = 8.;
+const REEL_TURN: f32 = 7.;
 const FRAME: Duration = Duration::from_millis(16);
 /// Thời gian chuyển sang câu tiếp theo.
 const GLIDE: f32 = 0.45;
@@ -191,6 +192,72 @@ impl Widget for Music {
         let layout = Layout::new(&values, rect.min, true);
         scene.draw_back(&p, &layout, &values, &motion, 1.);
         scene.draw(&p, &layout, &values, &mut motion, None);
+    }
+
+    fn pictured(&self, key: &str) -> Option<f32> {
+        match key {
+            "layout" => Some(104.),
+            "show" => Some(72.),
+            "backdrop" | "cover_shape" => Some(64.),
+            "wave_style" => Some(52.),
+            "bar" => Some(34.),
+            _ => None,
+        }
+    }
+
+    fn choice_sample(&self, ui: &Ui, area: Rect, key: &str, values: &Values) {
+        let mut v = values.clone();
+        v.set("window.opacity", 1.);
+        if ["show", "layout"].contains(&key) {
+            // Lời làm khung cao lên, nên chỉ hiện ở nơi nó là phần chính.
+            if key == "layout" && v.str("layout") != "side" || v.str("show") == "all" {
+                v.set("lyrics", v.str("layout") == "side");
+            }
+            v.set("controls", "always");
+            return self.sample(ui, area, &v);
+        }
+        v.set("scale", 0.8);
+        // Nhiều cột quá thì ở cỡ này chỉ còn một vệt.
+        v.set("wave_bars", v.f64("wave_bars").min(28.));
+        let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        let mut scene = Scene::demo(&v);
+        if let Some(now) = scene.now.as_mut().map(Arc::make_mut) {
+            now.cover = Some(art::demo_cover());
+        }
+        let layout = Layout::new(&v, area.min, true);
+        let motion = Motion { levels: demo_levels(&v), phase: 1.3, ..Default::default() };
+        let cover = scene.cover();
+        if key == "backdrop" {
+            return backdrop::draw(&p, area, &v, scene.accent(&v), cover, (1., 0.6));
+        }
+        p.rect_filled(area, 5., v.color("window.background"));
+        let inner = area.shrink2(vec2(12., 7.));
+        let square = Rect::from_center_size(area.center(), Vec2::splat(inner.height()));
+        match key {
+            "cover_shape" => art::picture(&p, square, &scene.picture(&layout, &v, &motion)),
+            "bar" if v.str("bar") != "none" => {
+                let colors = (scene.accent(&v), bar::rest(v.color("digits")));
+                bar::draw(&p, inner, v.str("bar"), scene.progress(), colors, layout.s);
+            }
+            "wave_style" if v.str("wave_style") == "ring" => {
+                let look = scene.wave_look(&v, &layout, &motion);
+                let half = square.width() / 2. + 4.;
+                let reach = (half * 0.72, half);
+                wave::ring(&p, area.center(), reach, &motion.levels, &look);
+                let picture = art::Picture {
+                    shape: "round",
+                    angle: None,
+                    ..scene.picture(&layout, &v, &motion)
+                };
+                let middle = Rect::from_center_size(area.center(), Vec2::splat(half * 1.25));
+                art::picture(&p, middle, &picture);
+            }
+            "wave_style" => {
+                let look = scene.wave_look(&v, &layout, &motion);
+                wave::draw(&p, inner, &motion.levels, scene.progress(), &look);
+            }
+            _ => {}
+        }
     }
 
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2 {
@@ -408,7 +475,7 @@ impl Layout {
             }
             Kind::Cover | Kind::Vinyl | Kind::Cassette => {
                 let wide = inner * v.f32("art_size");
-                let high = if kind == Kind::Cassette { wide / art::TAPE } else { wide };
+                let high = if kind == Kind::Cassette { wide / tape::TAPE } else { wide };
                 art = Some(Rect::from_center_size(take(high).center(), vec2(wide, high) * s));
                 // Tên bài viết ngay trên cuộn băng.
                 title = (kind != Kind::Cassette).then(|| take(TITLE));
@@ -849,7 +916,7 @@ impl Scene {
             Kind::Cassette => {
                 let (title, artist) = self.names();
                 let back = v.color("window.background");
-                let tape = art::Tape {
+                let look = tape::Tape {
                     title: &title,
                     artist: &artist,
                     fonts: &|size, strong, color| face(v, size, strong, color),
@@ -858,7 +925,7 @@ impl Scene {
                     progress,
                     angle: motion.angle,
                 };
-                art::cassette(p, rect, &tape);
+                tape::cassette(p, rect, &look);
             }
             _ => art::picture(p, rect, &self.picture(layout, v, motion)),
         }
@@ -1245,6 +1312,40 @@ mod tests {
                     assert!(parts.iter().all(|r| frame.contains_rect(*r)), "{name} {key}={value}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn choices_with_pictures_draw_something() {
+        let music = Music::default();
+        let all = settings::schema();
+        let fields: Vec<_> = all
+            .iter()
+            .flat_map(|g| &g.fields)
+            .filter_map(|f| Some((&f.key, music.pictured(&f.key)?, &f.kind)))
+            .collect();
+        assert_eq!(fields.len(), 6);
+        // Dùng chung để mỗi texture có mã riêng.
+        let ctx = Context::default();
+        theme::install(&ctx);
+        for (key, height, kind) in fields {
+            let crate::widget::FieldKind::Choice(options) = kind else { panic!("{key}") };
+            let mut seen = Vec::new();
+            for (value, _) in options {
+                let mut v = values(&[]);
+                v.set(key, value.clone());
+                let mut frame = ctx.run_ui(Default::default(), |ui| {
+                    let area = Rect::from_min_size(Pos2::ZERO, vec2(140., height));
+                    music.choice_sample(ui, area, key, &v);
+                });
+                frame.textures_delta.clear();
+                assert!(!frame.shapes.is_empty(), "{key}={value}");
+                seen.push(format!("{:?}", frame.shapes));
+            }
+            // Mỗi lựa chọn một hình khác nhau.
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), options.len(), "{key}");
         }
     }
 

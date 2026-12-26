@@ -196,6 +196,13 @@ pub fn relevant(key: &str, v: &Values) -> bool {
     }
 }
 
+/// Lựa chọn này dùng được với các mục khác không.
+pub fn offered(key: &str, value: &str, v: &Values) -> bool {
+    // Vòng sóng cần hình lớn để chạy quanh, nếu không nó hiện thành đồi sóng.
+    (key, value) != ("wave_style", "ring")
+        || v.str("show") == "all" && ["cover", "vinyl"].contains(&v.str("layout"))
+}
+
 pub fn templates() -> Vec<Template> {
     let s = |text: &str| Value::from(text);
     let n = |x: f64| Value::from(x);

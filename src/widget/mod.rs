@@ -286,6 +286,12 @@ pub trait Widget: Send + Sync {
     }
     /// Ảnh thu nhỏ của widget với bộ giá trị `values`.
     fn sample(&self, _ui: &Ui, _area: Rect, _values: &Values) {}
+    /// Lựa chọn này nhìn hình dễ chọn hơn đọc tên. Trả về chiều cao của hình.
+    fn pictured(&self, _key: &str) -> Option<f32> {
+        None
+    }
+    /// Hình cho lựa chọn `key`, với `values` đã đặt sẵn giá trị cần xem.
+    fn choice_sample(&self, _ui: &Ui, _area: Rect, _key: &str, _values: &Values) {}
     /// Cỡ tự nhiên ở tỉ lệ 1, để bản xem trước thu vừa khung. `None` thì app tự ước lượng.
     fn natural_size(&self, _ui: &Ui, _values: &Values) -> Option<Vec2> {
         None

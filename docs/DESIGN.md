@@ -121,14 +121,16 @@ Clicks in the empty space around an add-on go to the window below.
 | Playback | Reads and controls the Windows media session, or MPRIS players over D-Bus on Linux. It prefers a session that is playing, and estimates the position between updates because many apps report it rarely. |
 | Sound wave | Captures the default output (WASAPI loopback, or the `.monitor` source of PulseAudio or PipeWire) and splits it into bands with a 2,048-sample FFT. Capture stops while paused or hidden. |
 | Lyrics | Looks up the song on LRCLIB one second after it settles and keeps results in memory only. |
-| Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Reduced to a 256-pixel square. Its most vivid color can be used for the wave, the accent and the background glow. |
-| Drawing | `mod.rs` lays out and draws the panel; `art.rs` draws the cover, record and cassette, `wave.rs` the wave, `bar.rs` the seek bar and `backdrop.rs` the background. Settings and templates are in `settings.rs`. |
+| Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Cropped to a square and reduced to at most 640 pixels. Browsers on Windows only provide about 80 to 150 pixels, so covers under 400 pixels also get an enlarged copy (`enlarge` in `session.rs`): bicubic, with jagged edges smoothed and then sharpened. This hides the blocks but cannot restore missing detail. Its most vivid color can be used for the wave, the accent and the background glow. |
+| Drawing | `mod.rs` lays out and draws the panel; `art.rs` draws the cover and record, `tape.rs` the cassette, `wave.rs` the wave, `bar.rs` the seek bar and `backdrop.rs` the background. Settings and templates are in `settings.rs`. |
 
 - **Display:** everything, wave only, or lyrics only. Wave only never contacts LRCLIB.
 - **Layouts:** row (the default), big cover, vinyl record, cassette, text only, or lyrics beside the cover. Lyrics beside the cover becomes a row when the song has no lyrics.
 - **Wave styles:** bars, mirrored bars, line, dots, hills, vibrating strings, or a ring around the cover. The ring needs the big cover or vinyl layout. The wave has its own row or sits behind the content, where it cannot be used to seek.
 - **Seek bar:** none (the default), thin, thick or wavy.
 - **Background:** one color, a glow, a gradient, or the blurred cover.
+- **Style choices are picked from pictures.** `Widget::pictured` lists the settings shown as cards and `Widget::choice_sample` draws each card with the widget's current colors.
+- **Rotation:** one turn takes 8 seconds for the record, 7 for the cassette reels and 20 for a spinning cover. This is slower than real devices on purpose.
 - **Settings without effect are hidden.** `music::relevant` decides this from the current choices.
 - **Controls:** always shown or on hover. Wave only and lyrics only always use hover.
 - **No lyrics:** the lyrics area is removed and the panel shrinks. In lyrics only, one line with the song title remains so the widget can still be found.

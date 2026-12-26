@@ -1,10 +1,10 @@
-//! Hình của bài hát: ảnh bìa, đĩa than và cuộn băng; cùng kho texture dùng chung cho chúng.
+//! Hình của bài hát: ảnh bìa và đĩa than; cùng kho texture dùng chung cho chúng.
 
 use super::session::Cover;
 use crate::theme;
 use eframe::egui::{
-    Align2, Color32, ColorImage, Context, CornerRadius, Id, Painter, Pos2, Rect, Shape, Stroke,
-    StrokeKind, TextureHandle, TextureId, TextureOptions, Vec2, pos2, vec2,
+    Align2, Color32, ColorImage, Context, CornerRadius, Id, Painter, Pos2, Rect, Stroke,
+    TextureHandle, TextureId, TextureOptions, Vec2, pos2, vec2,
 };
 use eframe::egui::{
     epaint::{Mesh, RectShape, Vertex},
@@ -63,7 +63,8 @@ pub fn texture(
 pub fn demo_cover() -> Arc<Cover> {
     static COVER: OnceLock<Arc<Cover>> = OnceLock::new();
     let make = || {
-        const SIDE: usize = 128;
+        // Bản test không tối ưu nên vẽ cỡ lớn rất chậm.
+        const SIDE: usize = if cfg!(test) { 64 } else { 400 };
         let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
             std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t.clamp(0., 1.))
         };
@@ -82,12 +83,24 @@ pub fn demo_cover() -> Arc<Cover> {
             Color32::from_rgb(r as u8, g as u8, b as u8)
         });
         let image = ColorImage::new([SIDE, SIDE], pixels.collect());
-        Arc::new(Cover { image: Arc::new(image), color: Color32::from_rgb(244, 124, 92) })
+        Arc::new(Cover { image, large: None, color: Color32::from_rgb(244, 124, 92) })
     };
     COVER.get_or_init(make).clone()
 }
 
 // ---------------------------------------------------------------- ảnh bìa
+
+/// Texture của ảnh bìa khi cạnh của nó dài `side`. Chỉ dùng bản phóng to khi thật sự cần, vì ở cỡ
+/// nhỏ ảnh gốc nét hơn.
+fn cover_texture(p: &Painter, cover: &Arc<Cover>, side: f32) -> TextureId {
+    let needed = side * p.ctx().pixels_per_point();
+    match &cover.large {
+        Some(large) if needed > cover.image.width() as f32 * 1.1 => {
+            texture(p.ctx(), Some(cover), 2, || large.clone())
+        }
+        _ => texture(p.ctx(), Some(cover), 0, || cover.image.clone()),
+    }
+}
 
 pub struct Picture<'a> {
     pub cover: Option<&'a Arc<Cover>>,
@@ -116,10 +129,9 @@ pub fn picture(p: &Painter, rect: Rect, look: &Picture<'_>) {
         theme::draw_icon(p, rect.center(), rect.height() * 0.22, theme::Icon::Music, look.line);
         return;
     };
-    let id = texture(p.ctx(), Some(cover), 0, || ColorImage::clone(&cover.image));
+    let id = cover_texture(p, cover, rect.width());
     if round {
-        p.add(disc(id, rect, look.angle.unwrap_or(0.)));
-        // Viền che mép răng cưa của hình tròn ghép từ tam giác.
+        p.add(disc(id, rect, look.angle.unwrap_or(0.), 1. / p.ctx().pixels_per_point()));
         p.circle_stroke(rect.center(), half, Stroke::new(1.5 * s, theme::tint(look.line, 0.5)));
         if look.angle.is_some() {
             p.circle_filled(rect.center(), (half * 0.08).max(4. * s), look.back);
@@ -131,17 +143,26 @@ pub fn picture(p: &Painter, rect: Rect, look: &Picture<'_>) {
     }
 }
 
-/// Hình tròn cắt từ giữa ảnh, xoay `angle` radian.
-fn disc(texture: TextureId, rect: Rect, angle: f32) -> Mesh {
+/// Hình tròn cắt từ giữa ảnh, xoay `angle` radian. `pixel` là cạnh một điểm ảnh trên màn hình: mép
+/// mờ dần trong chừng đó để không răng cưa.
+pub fn disc(texture: TextureId, rect: Rect, angle: f32, pixel: f32) -> Mesh {
     let sides = (rect.width() * 0.8).clamp(64., 256.) as u32;
+    let half = rect.width() / 2.;
     let mut mesh = Mesh::with_texture(texture);
-    let vertex = |pos, uv| Vertex { pos, uv, color: Color32::WHITE };
-    mesh.vertices.push(vertex(rect.center(), pos2(0.5, 0.5)));
+    let vertex = |pos, uv, color| Vertex { pos, uv, color };
+    mesh.vertices.push(vertex(rect.center(), pos2(0.5, 0.5), Color32::WHITE));
     for i in 0..sides {
         let a = i as f32 / sides as f32 * TAU;
-        let pos = rect.center() + Vec2::angled(a + angle) * rect.width() / 2.;
-        mesh.vertices.push(vertex(pos, pos2(0.5, 0.5) + Vec2::angled(a) * 0.5));
-        mesh.add_triangle(0, i + 1, (i + 1) % sides + 1);
+        let edge = [(half - pixel / 2., Color32::WHITE), (half + pixel / 2., Color32::TRANSPARENT)];
+        for (r, color) in edge {
+            let pos = rect.center() + Vec2::angled(a + angle) * r;
+            let uv = pos2(0.5, 0.5) + Vec2::angled(a) * 0.5 * (r / half).min(1.);
+            mesh.vertices.push(vertex(pos, uv, color));
+        }
+        let (at, next) = (2 * i + 1, 2 * ((i + 1) % sides) + 1);
+        mesh.add_triangle(0, at, next);
+        mesh.add_triangle(at, at + 1, next);
+        mesh.add_triangle(at + 1, next + 1, next);
     }
     mesh
 }
@@ -186,8 +207,8 @@ pub fn record(
     let half = label.width() / 2.;
     match cover {
         Some(cover) => {
-            let id = texture(p.ctx(), Some(cover), 0, || ColorImage::clone(&cover.image));
-            p.add(disc(id, label, angle));
+            let id = cover_texture(p, cover, label.width());
+            p.add(disc(id, label, angle, 1. / p.ctx().pixels_per_point()));
             p.circle_stroke(
                 label.center(),
                 half,
@@ -220,80 +241,6 @@ pub fn record(
     p.circle_filled(pivot, side * 0.03, metal);
 }
 
-// ---------------------------------------------------------------- băng cassette
-
-pub struct Tape<'a> {
-    pub title: &'a str,
-    pub artist: &'a str,
-    /// Kiểu chữ đậm và thường ở cỡ cho trước.
-    pub fonts: &'a dyn Fn(f32, bool, Color32) -> TextFormat,
-    pub accent: Color32,
-    pub shell: Color32,
-    pub progress: f32,
-    pub angle: f32,
-}
-
-/// Tỉ lệ rộng trên cao của cuộn băng.
-pub const TAPE: f32 = 1.56;
-
-pub fn cassette(p: &Painter, rect: Rect, tape: &Tape<'_>) {
-    const PAPER: Color32 = Color32::from_rgb(0xF1, 0xE8, 0xD6);
-    const INK: Color32 = Color32::from_rgb(0x2A, 0x25, 0x22);
-    let h = rect.height();
-    let at = |x: f32, y: f32| rect.left_top() + vec2(rect.width() * x, h * y);
-    let block = |x: [f32; 2], y: [f32; 2]| Rect::from_min_max(at(x[0], y[0]), at(x[1], y[1]));
-    let dark = tape.shell.lerp_to_gamma(Color32::BLACK, 0.35);
-    let edge = Stroke::new((h * 0.006).max(0.5), dark);
-    p.rect(rect, h * 0.06, tape.shell, edge, StrokeKind::Inside);
-    for (x, y) in [(0.03, 0.045), (0.97, 0.045), (0.03, 0.955), (0.97, 0.955)] {
-        p.circle_filled(at(x, y), h * 0.016, dark);
-    }
-
-    // Phần dày ở đáy, nơi đầu đọc chạm vào băng.
-    let foot = [at(0.21, 0.8), at(0.79, 0.8), at(0.83, 1.), at(0.17, 1.)].to_vec();
-    p.add(Shape::convex_polygon(foot, tape.shell.lerp_to_gamma(Color32::BLACK, 0.18), edge));
-    for x in [0.27, 0.38, 0.62, 0.73] {
-        p.circle_filled(at(x, 0.91), h * 0.022, dark);
-    }
-
-    let paper = block([0.065, 0.935], [0.085, 0.745]);
-    p.rect_filled(paper, h * 0.03, PAPER);
-    for y in [[0.235, 0.27], [0.285, 0.298]] {
-        p.rect_filled(block([0.065, 0.935], y), 0., tape.accent);
-    }
-    let pad = h * 0.04;
-    let write = |y: f32, text: &str, size: f32, strong: bool, color| {
-        let mut job =
-            LayoutJob::single_section(text.to_owned(), (tape.fonts)(h * size, strong, color));
-        job.wrap = TextWrapping::truncate_at_width(paper.width() - pad * 2.);
-        let galley = p.layout_job(job);
-        let y = rect.top() + h * y - galley.size().y / 2.;
-        p.galley(pos2(paper.left() + pad, y), galley, color);
-    };
-    write(0.162, tape.title, 0.078, true, INK);
-    write(0.69, tape.artist, 0.056, false, INK.lerp_to_gamma(PAPER, 0.25));
-
-    // Ô kính với hai lõi: băng chạy từ lõi trái sang lõi phải.
-    let window = block([0.2, 0.8], [0.345, 0.62]);
-    p.rect_filled(window, h * 0.04, Color32::from_rgb(0x17, 0x13, 0x11));
-    let inside = p.with_clip_rect(window.intersect(p.clip_rect()));
-    let gone = tape.progress.clamp(0., 1.);
-    for (x, share) in [(0.3, 1. - gone), (0.7, gone)] {
-        let c = at(x, 0.4825);
-        let hub = h * 0.085;
-        // Diện tích băng, chứ không phải bán kính, thay đổi đều theo thời gian.
-        let wound = (hub * hub * (1.35 + 2.1 * share)).sqrt();
-        inside.circle_filled(c, wound, Color32::from_rgb(0x4A, 0x35, 0x2A));
-        p.circle_filled(c, hub, PAPER);
-        p.circle_filled(c, hub * 0.66, Color32::from_rgb(0x17, 0x13, 0x11));
-        for tooth in 0..6 {
-            let way = Vec2::angled(tape.angle + tooth as f32 * TAU / 6.);
-            let ends = [c + way * hub * 0.4, c + way * hub * 0.72];
-            p.line_segment(ends, Stroke::new(hub * 0.17, PAPER));
-        }
-    }
-}
-
 /// Chữ nhỏ không xuống hàng, căn theo `align`.
 pub fn line(
     p: &Painter,
@@ -320,7 +267,7 @@ mod tests {
     fn textures_are_shared_until_the_picture_changes() {
         let ctx = Context::default();
         let make = || ColorImage::filled([2, 2], Color32::RED);
-        let new = || Arc::new(Cover { image: Arc::new(make()), color: Color32::RED });
+        let new = || Arc::new(Cover::new(make()));
         let (a, b) = (new(), new());
         let first = texture(&ctx, Some(&a), 0, make);
         assert_eq!(texture(&ctx, Some(&a), 0, || panic!("đã có sẵn")), first);

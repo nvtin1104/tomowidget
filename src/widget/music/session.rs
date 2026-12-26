@@ -3,6 +3,7 @@
 //! Một luồng riêng lo việc này cho cả app, vì lời gọi tới app khác có thể treo.
 
 use eframe::egui::{Color32, ColorImage, ecolor::Hsva};
+use image::{Rgb, Rgb32FImage, imageops, imageops::FilterType};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -23,7 +24,12 @@ const IDLE: Duration = Duration::from_secs(5);
 /// Trình duyệt thường gửi ảnh bìa sau tên bài một lúc.
 const COVER_WAIT: Duration = Duration::from_secs(6);
 const MAX_COVER: u64 = 16 << 20;
-const COVER_SIDE: u32 = 256;
+/// Bìa lớn trên màn hình nét chiếm cỡ này.
+const COVER_SIDE: u32 = 640;
+/// Trình duyệt trên Windows chỉ đưa ảnh cạnh khoảng 80 đến 150 điểm. Ảnh nhỏ hơn chừng này có thêm
+/// bản phóng to.
+const SMALL_COVER: usize = 400;
+const LARGE_COVER: u32 = 512;
 
 const LIMIT: Duration = Duration::from_secs(3);
 
@@ -34,11 +40,20 @@ pub struct Track {
     pub album: String,
 }
 
-/// Ảnh bìa vuông đã thu nhỏ.
+/// Ảnh bìa vuông, thu nhỏ nếu quá lớn.
 pub struct Cover {
-    pub image: Arc<ColorImage>,
+    pub image: ColorImage,
+    /// Bản phóng to đã làm mịn khi `image` quá nhỏ. Để card đồ họa kéo giãn thì ảnh vỡ ô.
+    pub large: Option<ColorImage>,
     /// Màu nổi nhất trong ảnh.
     pub color: Color32,
+}
+
+impl Cover {
+    pub fn new(image: ColorImage) -> Self {
+        let color = main_color(&image);
+        Self { large: (image.width() < SMALL_COVER).then(|| enlarge(&image)), image, color }
+    }
 }
 
 #[derive(Clone)]
@@ -259,10 +274,7 @@ impl Current {
         if bytes.is_empty() || bytes == self.cover_bytes {
             return;
         }
-        self.cover = decode(&bytes).map(|image| {
-            let color = main_color(&image);
-            Arc::new(Cover { image: Arc::new(image), color })
-        });
+        self.cover = decode(&bytes).map(|image| Arc::new(Cover::new(image)));
         self.cover_bytes = bytes;
     }
 }
@@ -279,6 +291,77 @@ fn decode(bytes: &[u8]) -> Option<ColorImage> {
     let square = square.to_rgba8();
     let size = [square.width() as usize, square.height() as usize];
     Some(ColorImage::from_rgba_unmultiplied(size, &square))
+}
+
+/// Phóng to mà không vỡ: nội suy bậc ba, vuốt các cạnh răng cưa, rồi làm nét trong phạm vi màu của
+/// các điểm gốc lân cận để cạnh rõ hơn mà không có quầng.
+fn enlarge(image: &ColorImage) -> ColorImage {
+    const SIDE: u32 = LARGE_COVER;
+    let [w, h] = image.resolution();
+    if w == 0 || h == 0 {
+        return image.clone();
+    }
+    let source = Rgb32FImage::from_fn(w as u32, h as u32, |x, y| {
+        let p = image.pixels()[y as usize * w + x as usize];
+        // Ảnh số thực của crate `image` chỉ giữ giá trị từ 0 đến 1.
+        Rgb([p.r(), p.g(), p.b()].map(|part| f32::from(part) / 255.))
+    });
+    // Màu nhỏ nhất và lớn nhất quanh mỗi điểm gốc.
+    let around = |pick: fn(f32, f32) -> f32| {
+        Rgb32FImage::from_fn(w as u32, h as u32, |x, y| {
+            let mut found = *source.get_pixel(x, y);
+            for y in y.saturating_sub(1)..=(y + 1).min(h as u32 - 1) {
+                for x in x.saturating_sub(1)..=(x + 1).min(w as u32 - 1) {
+                    let near = source.get_pixel(x, y);
+                    for (a, b) in found.0.iter_mut().zip(near.0) {
+                        *a = pick(*a, b);
+                    }
+                }
+            }
+            found
+        })
+    };
+    let grow = |image: &Rgb32FImage, filter| imageops::resize(image, SIDE, SIDE, filter);
+    let half = imageops::resize(&source, SIDE / 2, SIDE / 2, FilterType::CatmullRom);
+    let (low, high) = (around(f32::min), around(f32::max));
+    let (low, high) = (grow(&low, FilterType::Triangle), grow(&high, FilterType::Triangle));
+    let smooth = grow(&comb(half, 10), FilterType::CatmullRom);
+    // Ảnh chỉ vài điểm thì có làm nét cũng vô ích, mà bán kính lớn lại rất chậm.
+    let soft = imageops::blur(&smooth, (SIDE as f32 / w as f32 * 0.6).min(6.));
+    let pixels = smooth.pixels().zip(soft.pixels()).zip(low.pixels().zip(high.pixels()));
+    let pixels = pixels.map(|((c, soft), (low, high))| {
+        let part = |i: usize| {
+            let sharp = c.0[i] + 1.1 * (c.0[i] - soft.0[i]);
+            (sharp.clamp(low.0[i], high.0[i].max(low.0[i])) * 255.).round() as u8
+        };
+        Color32::from_rgb(part(0), part(1), part(2))
+    });
+    ColorImage::new([SIDE as usize; 2], pixels.collect())
+}
+
+/// Làm mượt dọc theo cạnh chứ không cắt ngang cạnh, nên bậc thang mất đi mà cạnh vẫn rõ.
+fn comb(mut image: Rgb32FImage, rounds: usize) -> Rgb32FImage {
+    let (w, h) = image.dimensions();
+    let (w, h) = (w as usize, h as usize);
+    for _ in 0..rounds {
+        let old = image.clone();
+        let old = old.as_raw();
+        for (i, new) in image.iter_mut().enumerate() {
+            let (x, y, part) = (i / 3 % w, i / 3 / w, i % 3);
+            let (left, right) = (x.saturating_sub(1), (x + 1).min(w - 1));
+            let (up, down) = (y.saturating_sub(1), (y + 1).min(h - 1));
+            let at = |x: usize, y: usize| old[(y * w + x) * 3 + part];
+            let c = at(x, y);
+            let (dx, dy) = ((at(right, y) - at(left, y)) / 2., (at(x, down) - at(x, up)) / 2.);
+            let xx = at(right, y) + at(left, y) - 2. * c;
+            let yy = at(x, down) + at(x, up) - 2. * c;
+            let xy = (at(right, down) + at(left, up) - at(right, up) - at(left, down)) / 4.;
+            // Độ cong của đường đồng màu đi qua điểm này.
+            let bend = xx * dy * dy - 2. * xy * dx * dy + yy * dx * dx;
+            *new = (c + 0.22 * bend / (dx * dx + dy * dy + 1e-5)).clamp(0., 1.);
+        }
+    }
+    image
 }
 
 /// Màu nổi nhất: gom điểm ảnh theo sắc, điểm càng tươi và sáng càng nặng. Ảnh xám cho màu xám.
@@ -395,8 +478,26 @@ pub mod tests {
         let wide = image::DynamicImage::new_rgb8(800, 450);
         let mut bytes = std::io::Cursor::new(Vec::new());
         wide.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-        assert_eq!(decode(bytes.get_ref()).unwrap().resolution(), [256, 256]);
+        assert_eq!(decode(bytes.get_ref()).unwrap().resolution(), [450, 450]);
         assert!(decode(b"hong").is_none());
+    }
+
+    #[test]
+    fn small_covers_grow_without_blocks_or_halos() {
+        // Cạnh đứng giữa hai màu.
+        let half = |i: usize| Color32::from_gray(if i % 80 < 40 { 60 } else { 180 });
+        let cover = Cover::new(ColorImage::new([80, 80], (0..80 * 80).map(half).collect()));
+        let large = cover.large.unwrap();
+        let side = large.width();
+        assert_eq!(large.resolution(), [LARGE_COVER as usize; 2]);
+        let row: Vec<i32> = large.pixels()[..side].iter().map(|p| p.r().into()).collect();
+        // Sáng dần, không bậc nào lớn, và không vượt khỏi hai màu gốc. Cho lệch một chút do làm tròn.
+        assert!(row.windows(2).all(|p| (-2..40).contains(&(p[1] - p[0]))), "{row:?}");
+        assert!(row.iter().all(|x| (60..=180).contains(x)), "{row:?}");
+        assert_eq!((row[0], row[side - 1]), (60, 180));
+        // Ảnh đủ lớn thì giữ nguyên.
+        let big = ColorImage::filled([SMALL_COVER; 2], Color32::RED);
+        assert!(Cover::new(big).large.is_none());
     }
 
     #[test]
