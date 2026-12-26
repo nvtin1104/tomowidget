@@ -462,6 +462,11 @@ pub fn font(font: Font) -> Option<FontData> {
             &["Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"],
             300.,
         ),
+        Font::Serif(bold) => (
+            &["Noto Serif", "Source Serif 4"],
+            &["DejaVu Serif", "Liberation Serif"],
+            if bold { 700. } else { 400. },
+        ),
         Font::Zh(bold) => (
             &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"],
             &["WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback"],

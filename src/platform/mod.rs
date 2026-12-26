@@ -74,6 +74,8 @@ pub enum Font {
     Bahnschrift,
     Segoe,
     Mono,
+    /// Chữ có chân; `true` là bản đậm.
+    Serif(bool),
     /// Chữ Trung, Hàn, Nhật; `true` là bản đậm.
     Zh(bool),
     Ko(bool),

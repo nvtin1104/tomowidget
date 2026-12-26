@@ -121,13 +121,21 @@ Clicks in the empty space around an add-on go to the window below.
 | Playback | Reads and controls the Windows media session, or MPRIS players over D-Bus on Linux. It prefers a session that is playing, and estimates the position between updates because many apps report it rarely. |
 | Sound wave | Captures the default output (WASAPI loopback, or the `.monitor` source of PulseAudio or PipeWire) and splits it into bands with a 2,048-sample FFT. Capture stops while paused or hidden. |
 | Lyrics | Looks up the song on LRCLIB one second after it settles and keeps results in memory only. |
-| Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Reduced to a 256-pixel square. Its most vivid color can be used for the wave. |
+| Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Reduced to a 256-pixel square. Its most vivid color can be used for the wave, the accent and the background glow. |
+| Drawing | `mod.rs` lays out and draws the panel; `art.rs` draws the cover, record and cassette, `wave.rs` the wave, `bar.rs` the seek bar and `backdrop.rs` the background. Settings and templates are in `settings.rs`. |
 
 - **Display:** everything, wave only, or lyrics only. Wave only never contacts LRCLIB.
+- **Layouts:** row (the default), big cover, vinyl record, cassette, text only, or lyrics beside the cover. Lyrics beside the cover becomes a row when the song has no lyrics.
+- **Wave styles:** bars, mirrored bars, line, dots, hills, vibrating strings, or a ring around the cover. The ring needs the big cover or vinyl layout. The wave has its own row or sits behind the content, where it cannot be used to seek.
+- **Seek bar:** none (the default), thin, thick or wavy.
+- **Background:** one color, a glow, a gradient, or the blurred cover.
+- **Settings without effect are hidden.** `music::relevant` decides this from the current choices.
 - **Controls:** always shown or on hover. Wave only and lyrics only always use hover.
 - **No lyrics:** the lyrics area is removed and the panel shrinks. In lyrics only, one line with the song title remains so the widget can still be found.
 - **Motion:** the panel redraws about 60 times a second while the wave, cover or lyrics are moving. Small backward jumps in the reported position are ignored so lyrics do not flicker.
-- **Templates:** Default, Compact (two lyric lines), Karaoke and Big wave.
+- **Templates:** Default, Compact (two lyric lines), Karaoke, Big wave, Big cover, Waves, Aurora, Halo, Vinyl, Cassette, Minimal, Lyrics, Neon and Night.
+- **Saved widgets keep their look.** The default of every style setting must reproduce the original panel.
+- **Origin of the styles:** the last ten templates follow the player themes of Otoha Music (ytmr). That project is GPL-3.0-only, so only the visual ideas were used and the drawing code was written from scratch. Do not copy code from it.
 
 ### AI tokens
 
@@ -230,7 +238,9 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - [ ] The sound wave after changing speakers during playback on Windows.
 - [ ] Lyrics without timestamps in the running app.
 - [ ] The latest lyric scrolling with a real song. It has been checked by automated tests, and an earlier build was recorded with sample lines.
-- [ ] Hover controls with a real mouse. They are covered by automated tests.
+- [ ] Hover controls and the music seek bar with a real mouse. They are covered by automated tests.
+- [ ] Lyrics beside the cover with a real song. The layout has been checked with sample lines.
+- [ ] The serif font and the new music styles on Linux.
 
 - [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.
 - [ ] On Linux: the file picker, alarm sounds, and covers downloaded over HTTPS.

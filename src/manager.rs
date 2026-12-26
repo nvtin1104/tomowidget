@@ -609,13 +609,13 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             {
                 animal_cards(shared, ui, (&m.id, source), item, &values, options);
             }
-            if !group.fields.iter().any(|f| relevant(&f.key, &values)) {
+            if !group.fields.iter().any(|f| relevant(&m.id, &f.key, &values)) {
                 continue;
             }
             theme::card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 for f in &group.fields {
-                    if !relevant(&f.key, &values) {
+                    if !relevant(&m.id, &f.key, &values) {
                         continue;
                     }
                     ui.push_id((&m.id, source, &f.key), |ui| {
@@ -768,8 +768,9 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
 }
 
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
-fn relevant(key: &str, v: &Values) -> bool {
+fn relevant(id: &str, key: &str, v: &Values) -> bool {
     match key {
+        _ if id == "music" && !key.starts_with("window.") => music::relevant(key, v),
         // Đã có ở đầu trang.
         "shape" | "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
         usage::limits::OTHER_MODELS => usage::limits::chosen(v).contains(&usage::Tool::Antigravity),
@@ -780,12 +781,6 @@ fn relevant(key: &str, v: &Values) -> bool {
             let round = v.f32("window.radius") > platform::MAX_BLUR_RADIUS;
             platform::CAN_BLUR && !(round || chosen(v, "shape"))
         }
-        // Chọn chỉ hiện sóng hoặc chỉ hiện lời thì các công tắc này không còn tác dụng.
-        "wave" | "lyrics" | "controls" | "cover" | "times" => v.str("show") == "all",
-        "cover_motion" => v.str("show") == "all" && v.bool("cover"),
-        "wave_color" | "wave_rest" if v.str("wave_tint") == "cover" => false,
-        _ if key.starts_with("wave_") => v.bool("wave") || v.str("show") == "wave",
-        _ if key.starts_with("lyrics_") => v.bool("lyrics") || v.str("show") == "lyrics",
         "shape_tail" | "shape_eyes" => chosen(v, "shape"),
         "window.edge" => v.bool("window.border"),
         "second" | "motion" => v.bool("seconds"),
@@ -1006,24 +1001,17 @@ fn field(ui: &mut Ui, f: &SettingField, values: &Values) -> Option<Value> {
         }
         FieldKind::Tone => {
             let current = values.str(&f.key);
-            let mut picked = None;
-            egui::ComboBox::from_id_salt(&f.key)
-                .selected_text(crate::sound::label(current))
-                .width(190.)
-                .show_ui(ui, |ui| {
-                    let own = crate::sound::files();
-                    let built_in =
-                        crate::sound::TONES.iter().map(|(v, l)| ((*v).into(), t(l).into()));
-                    for (tone, label) in built_in.chain(own) {
-                        let label: String = label;
-                        if ui.selectable_label(tone == current, label).clicked() {
-                            picked = Some(tone);
-                        }
-                    }
-                })
-                .response
-                .on_hover_cursor(theme::HAND);
-            picked.map(|tone: String| tone.into())
+            dropdown(ui, &f.key, current, &crate::sound::label(current), || {
+                let own = crate::sound::files();
+                let all = crate::sound::TONES.iter().map(|(v, l)| ((*v).into(), t(l).into()));
+                all.chain(own).collect()
+            })
+        }
+        // Nhiều lựa chọn thì các ô xếp ngang không đủ chỗ.
+        FieldKind::Choice(options) if options.len() > 5 => {
+            let current = values.str(&f.key);
+            let label = options.iter().find(|(v, _)| v == current).map_or("", |(_, l)| l);
+            dropdown(ui, &f.key, current, label, || options.clone())
         }
         FieldKind::Choice(options) => {
             theme::segmented(ui, values.str(&f.key), options).map(Value::from)
@@ -1035,6 +1023,30 @@ fn field(ui: &mut Ui, f: &SettingField, values: &Values) -> Option<Value> {
             ui.add(edit).changed().then(|| s.into())
         }
     }
+}
+
+/// Danh sách thả xuống. `options` là các cặp (giá trị, nhãn), chỉ lấy khi danh sách mở ra.
+fn dropdown(
+    ui: &mut Ui,
+    key: &str,
+    current: &str,
+    label: &str,
+    options: impl FnOnce() -> Vec<(String, String)>,
+) -> Option<Value> {
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(key)
+        .selected_text(label)
+        .width(190.)
+        .show_ui(ui, |ui| {
+            for (value, label) in options() {
+                if ui.selectable_label(value == current, label).clicked() {
+                    picked = Some(value);
+                }
+            }
+        })
+        .response
+        .on_hover_cursor(theme::HAND);
+    picked.map(Value::from)
 }
 
 fn color(ui: &mut Ui, swatches: &[String], current: Color32) -> Option<Value> {

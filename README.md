@@ -13,13 +13,13 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 | **Clock** | Minimal, with date, or analog. All clocks share one alarm schedule. |
 | **Countdown** | Counts down a duration or to a date. Run several at once. |
 | **Stopwatch** | Measures elapsed time. |
-| **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics. |
+| **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics, in 14 ready-made looks. |
 | **AI tokens** | Daily token chart for Claude Code, Codex or Antigravity. |
 | **AI limits** | How much of your 5-hour and weekly limits you have used. |
 
 ### Highlights
 
-- **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics, let the cover spin, and color the wave from the cover.
+- **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics. Pick from 14 templates, including a big cover, a spinning record, a cassette and lyrics beside the cover, or mix your own from seven wave styles, three seek bars and four backgrounds.
 - **Alarms that keep working.** Alarms ring even when every clock is hidden, as long as TomoWidget is running. Use a built-in sound or upload your own.
 - **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add a cat, dog, rabbit or bear frame to any clock or timer.
 - **Several screens.** Drag a widget to any monitor. It returns to its place when you reconnect that monitor.

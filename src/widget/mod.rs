@@ -10,7 +10,7 @@ pub mod usage;
 use crate::i18n::t;
 use crate::theme;
 use eframe::egui::text::{LayoutJob, TextWrapping};
-use eframe::egui::{Color32, FontId, Galley, Painter, Pos2, Rect, Ui, Vec2, vec2};
+use eframe::egui::{Color32, Context, FontId, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -320,6 +320,16 @@ pub trait Widget: Send + Sync {
     /// Vẽ vào toàn bộ `ui` và trả về kích thước khung mong muốn (điểm logic), chưa gồm
     /// [`Widget::headroom`].
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2;
+}
+
+/// Viền của khung theo cài đặt chung.
+pub fn border(ctx: &Context, v: &Values) -> Stroke {
+    if !v.bool("window.border") {
+        return Stroke::NONE;
+    }
+    // Bề dày tròn pixel, nếu không viền bị đẩy vào và hở một khe ở mép.
+    let scale = ctx.pixels_per_point();
+    Stroke::new(scale.round().max(1.) / scale, v.color("window.edge").gamma_multiply(0.32))
 }
 
 /// Một dòng chữ, quá dài thì cắt bằng dấu ba chấm.

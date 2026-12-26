@@ -697,16 +697,7 @@ fn free_rect(rect: PxRect, work: PxRect, occupied: &[PxRect]) -> PxRect {
 
 fn glass(ui: &Ui, v: &Values) {
     let fill = v.color("window.background").gamma_multiply(v.f32("window.opacity"));
-    let line = if v.bool("window.border") {
-        // Bề dày tròn pixel, nếu không viền bị đẩy vào và hở một khe ở mép.
-        let scale = ui.ctx().pixels_per_point();
-        eframe::egui::Stroke::new(
-            scale.round().max(1.) / scale,
-            v.color("window.edge").gamma_multiply(0.32),
-        )
-    } else {
-        eframe::egui::Stroke::NONE
-    };
+    let line = crate::widget::border(ui.ctx(), v);
     // Vẽ nền riêng: vẽ chung thì egui thu nền vào trong viền, để hậu cảnh lộ qua viền mờ.
     let (full, radius) = (ui.max_rect(), v.f32("window.radius"));
     ui.painter().rect_filled(full, radius, fill);

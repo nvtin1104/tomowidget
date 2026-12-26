@@ -1,27 +1,28 @@
 //! Trình phát nhạc: hiện và điều khiển bài đang phát trong app khác, kèm sóng nhạc và lời.
 
+mod art;
+mod backdrop;
+mod bar;
 mod lyrics;
 mod session;
+mod settings;
 mod spectrum;
 mod wave;
 mod web;
 
-use super::clock::settings::{color, slider, toggle};
-use super::{Cx, FieldKind, Manifest, SettingField, SettingGroup, Template, Tick, Values, Widget};
-use super::{settings_button, truncated};
+use super::settings_button;
+use super::{Cx, Manifest, SettingGroup, Template, Tick, Values, Widget};
 use crate::i18n::t;
 use crate::theme::{self, Icon};
 use eframe::egui::{
-    Align, Align2, Color32, CornerRadius, Galley, Painter, Pos2, Rangef, Rect, Sense, Stroke,
-    TextureHandle, TextureId, TextureOptions, Ui, Vec2, pos2, vec2,
-};
-use eframe::egui::{
-    epaint::{Mesh, RectShape, Vertex},
-    text::LayoutJob,
+    Align, Align2, Color32, Galley, Painter, Pos2, Rangef, Rect, Sense, TextFormat, Ui, Vec2, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 use lyrics::{Lookup, Lyrics};
 use serde_json::Value;
-use session::{Command, Cover, Playing, Track};
+use session::{Command, Playing, Track};
+pub use settings::relevant;
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -30,6 +31,11 @@ const PAD: Vec2 = vec2(16., 14.);
 const HEADER: f32 = 48.;
 const CONTROLS: f32 = 32.;
 const GAP: f32 = 10.;
+/// Chiều cao tên bài và ca sĩ khi đứng dưới hình.
+const TITLE: f32 = 40.;
+/// Chiều cao phần chữ của bố cục tối giản: ca sĩ, tên bài hai hàng, thời gian.
+const POSTER: f32 = 116.;
+const BAR: f32 = 14.;
 /// Bề rộng của ba nút đứng cạnh nhau.
 const BUTTONS: f32 = 106.;
 /// Chiều cao phần tên khi chỉ có một dòng.
@@ -38,6 +44,9 @@ const BRIEF: f32 = 24.;
 const LINE: f32 = 1.65;
 /// Số giây ảnh bìa xoay hết một vòng.
 const TURN: f32 = 12.;
+/// Đĩa than quay 33⅓ vòng một phút.
+const RECORD_TURN: f32 = 1.8;
+const REEL_TURN: f32 = 3.;
 const FRAME: Duration = Duration::from_millis(16);
 /// Thời gian chuyển sang câu tiếp theo.
 const GLIDE: f32 = 0.45;
@@ -75,9 +84,12 @@ struct Motion {
     heard: Option<(Track, f64)>,
     track: Track,
     last: Option<Instant>,
-    cover: Option<(Arc<Cover>, TextureHandle)>,
-    /// Góc xoay của ảnh bìa.
+    /// Góc xoay của ảnh bìa, đĩa hoặc lõi băng.
     angle: f32,
+    /// Cần đĩa, từ 0 (để bên ngoài) đến 1 (trên đĩa).
+    arm: f32,
+    /// Chỗ các ngọn sóng đã trôi tới.
+    phase: f32,
     /// Khung đang có chỗ cho lời.
     words: bool,
     /// Các câu đang thấy và mốc của chúng, để bấm vào thì tua tới.
@@ -111,81 +123,7 @@ impl Widget for Music {
     }
 
     fn settings(&self) -> Vec<SettingGroup> {
-        use SettingField as F;
-        let styles = [
-            ("bars", t("Cột")),
-            ("mirror", t("Cột đối xứng")),
-            ("line", t("Đường sóng")),
-            ("dots", t("Chấm")),
-        ];
-        let shift = FieldKind::Slider { min: -5., max: 5., step: 0.1, percent: false };
-        vec![
-            SettingGroup::new(
-                t("Nội dung"),
-                vec![
-                    F::choice(
-                        "show",
-                        t("Kiểu hiển thị"),
-                        &[("all", t("Đầy đủ")), ("wave", t("Chỉ sóng")), ("lyrics", t("Chỉ lời"))],
-                    ),
-                    F::choice(
-                        "controls",
-                        t("Nút điều khiển"),
-                        &[("always", t("Luôn hiện")), ("hover", t("Khi di chuột vào"))],
-                    ),
-                    toggle("cover", t("Hiện ảnh bìa"), true),
-                    F::choice(
-                        "cover_motion",
-                        t("Ảnh bìa"),
-                        &[("still", t("Đứng yên")), ("spin", t("Xoay theo nhạc"))],
-                    ),
-                    toggle("times", t("Hiện thời gian"), true),
-                ],
-            ),
-            SettingGroup::new(
-                t("Sóng nhạc"),
-                vec![
-                    toggle("wave", t("Hiện sóng nhạc"), true),
-                    F::choice("wave_style", t("Kiểu"), &styles),
-                    slider("wave_bars", t("Số cột"), [12., 96., 1.], 48.),
-                    slider("wave_height", t("Chiều cao"), [16., 120., 1.], 36.),
-                    slider("wave_gain", t("Độ nhạy"), [0.3, 2., 0.05], 1.),
-                    slider("wave_smooth", t("Độ mượt"), [0., 1., 0.05], 0.5),
-                    F::choice(
-                        "wave_tint",
-                        t("Màu sóng"),
-                        &[("own", t("Tự chọn")), ("cover", t("Theo ảnh bìa"))],
-                    ),
-                    color("wave_color", t("Màu phần đã phát"), "#DADADA"),
-                    color("wave_rest", t("Màu phần còn lại"), "#5C5C5C"),
-                ],
-            ),
-            SettingGroup::new(
-                t("Lời bài hát"),
-                vec![
-                    toggle("lyrics", t("Hiện lời, tra trên lrclib.net"), true),
-                    slider("lyrics_lines", t("Số dòng"), [1., 9., 1.], 3.),
-                    slider("lyrics_size", t("Cỡ chữ"), [10., 32., 1.], 14.),
-                    F::choice(
-                        "lyrics_align",
-                        t("Căn lề"),
-                        &[("center", t("Giữa")), ("left", t("Trái"))],
-                    ),
-                    color("lyrics_color", t("Màu dòng đang hát"), "#DADADA"),
-                    color("lyrics_rest", t("Màu dòng khác"), "#8F8F8F"),
-                    F::new("lyrics_shift", t("Hiện lời sớm hơn (giây)"), shift, 0.),
-                ],
-            ),
-            SettingGroup::new(
-                t("Giao diện"),
-                vec![
-                    slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
-                    slider("width", t("Chiều rộng"), [220., 560., 10.], 300.),
-                    color("digits", t("Màu chữ"), "#DADADA"),
-                    color("label_color", t("Màu chữ phụ"), "#8F8F8F"),
-                ],
-            ),
-        ]
+        settings::schema()
     }
 
     fn display_settings(&self, v: &Values) -> Vec<SettingGroup> {
@@ -200,45 +138,11 @@ impl Widget for Music {
     }
 
     fn templates(&self) -> Vec<Template> {
-        let s = |text: &str| Value::from(text);
-        let n = |x: f64| Value::from(x);
-        vec![
-            Template::new(t("Mặc định"), []),
-            Template::new(
-                t("Gọn"),
-                [
-                    ("lyrics_lines", n(2.)),
-                    ("times", false.into()),
-                    ("wave_height", n(20.)),
-                    ("width", n(240.)),
-                ],
-            ),
-            Template::new(
-                "Karaoke",
-                [
-                    ("width", n(520.)),
-                    // Đủ cho câu đang hát cùng câu trước và sau, kể cả khi hai câu đó dài hai hàng.
-                    ("lyrics_lines", n(5.)),
-                    ("lyrics_size", n(22.)),
-                    ("lyrics_color", s("#FFFFFF")),
-                    ("wave_style", s("line")),
-                    ("wave_height", n(28.)),
-                    ("wave_bars", n(32.)),
-                    ("window.background", s("#0E0E0E")),
-                    ("window.opacity", n(0.85)),
-                ],
-            ),
-            Template::new(
-                t("Sóng lớn"),
-                [
-                    ("lyrics", false.into()),
-                    ("width", n(420.)),
-                    ("wave_style", s("mirror")),
-                    ("wave_height", n(96.)),
-                    ("wave_bars", n(64.)),
-                ],
-            ),
-        ]
+        settings::templates()
+    }
+
+    fn custom_backdrop(&self, values: &Values) -> bool {
+        backdrop::custom(values)
     }
 
     fn load_state(&self, _: &Value) {}
@@ -272,11 +176,21 @@ impl Widget for Music {
         values.set("scale", scale);
         let rect = Rect::from_center_size(area.center(), size * scale);
         let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        let back = values.color("window.background");
-        p.rect_filled(rect, values.f32("window.radius") * scale, back);
-        let mut motion = Motion { levels: demo_levels(&values), ..Default::default() };
-        let scene = Scene::demo();
-        scene.draw(&p, &Layout::new(&values, rect.min, true), &values, &mut motion, None);
+        if !backdrop::custom(&values) {
+            let back = values.color("window.background");
+            p.rect_filled(rect, values.f32("window.radius") * scale, back);
+        }
+        let mut motion = Motion {
+            levels: demo_levels(&values),
+            angle: 0.5,
+            arm: 1.,
+            phase: 1.3,
+            ..Default::default()
+        };
+        let scene = Scene::demo(&values);
+        let layout = Layout::new(&values, rect.min, true);
+        scene.draw_back(&p, &layout, &values, &motion, 1.);
+        scene.draw(&p, &layout, &values, &mut motion, None);
     }
 
     fn ui(&self, ui: &mut Ui, cx: &mut Cx<'_>) -> Vec2 {
@@ -286,7 +200,7 @@ impl Widget for Music {
         let demo = now.is_none() && cx.preview;
         let mut scene = match now {
             Some(now) => Scene::live(now, v),
-            None if cx.preview => Scene::demo(),
+            None if cx.preview => Scene::demo(v),
             None => Scene::default(),
         };
         let mut motion = lock(if cx.preview { &self.preview } else { &self.motion });
@@ -318,11 +232,19 @@ impl Widget for Music {
         }
         motion.heard = scene.now.as_ref().map(|now| (now.track.clone(), scene.at));
 
-        let spinning = running && layout.spins(v);
-        if spinning {
-            motion.angle = (motion.angle + dt * TAU / TURN) % TAU;
+        let turn = layout.turn(v).filter(|_| running);
+        if let Some(turn) = turn {
+            motion.angle = (motion.angle + dt * TAU / turn) % TAU;
         }
-        if layout.wave.is_some() {
+        let rest = if running || demo { 1. } else { 0. };
+        let swinging = layout.kind == Kind::Vinyl && motion.arm != rest;
+        if swinging {
+            motion.arm += (rest - motion.arm) * (1. - (-dt / 0.18).exp());
+            if (motion.arm - rest).abs() < 0.004 {
+                motion.arm = rest;
+            }
+        }
+        if layout.waving {
             let target = if demo {
                 demo_levels(v)
             } else if running {
@@ -332,14 +254,20 @@ impl Widget for Music {
             } else {
                 vec![0.; v.f32("wave_bars") as usize]
             };
-            wave::ease(&mut motion.levels, &target, v.f32("wave_smooth"), dt);
+            let Motion { levels, phase, .. } = &mut *motion;
+            wave::ease(levels, &target, v.f32("wave_smooth"), dt);
+            if running {
+                wave::drift(phase, levels, dt);
+            }
         }
+        // Trước các nút, vì nút tự vẽ nền khi có chuột ở trên.
+        scene.draw_back(ui.painter(), &layout, v, &motion, v.f32("window.opacity"));
         if !cx.preview {
             scene.interact(ui, &layout, inside);
         }
         motion.lines.clear();
         let moving = scene.draw(ui.painter(), &layout, v, &mut motion, Some(dt));
-        let settling = motion.levels.iter().any(|l| *l > 0.004) && layout.wave.is_some();
+        let settling = motion.levels.iter().any(|l| *l > 0.004) && layout.waving;
         let lines = std::mem::take(&mut motion.lines);
         drop(motion);
         if !cx.preview && scene.now.as_ref().is_some_and(|n| n.can_seek) {
@@ -358,7 +286,8 @@ impl Widget for Music {
             }
         }
 
-        if moving || (settling && !demo) || (running && layout.wave.is_some()) || spinning {
+        let turning = turn.is_some() || swinging;
+        if moving || (settling && !demo) || (running && layout.waving) || turning {
             ui.ctx().request_repaint_after(FRAME);
         } else if running {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
@@ -407,15 +336,41 @@ enum Place {
     Middle,
 }
 
+/// Cách xếp khi hiện đầy đủ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// Ảnh bìa nhỏ và tên trên một hàng.
+    Row,
+    Cover,
+    Vinyl,
+    Cassette,
+    /// Chỉ có chữ, tên bài thật lớn.
+    Text,
+    /// Ảnh bìa và tên bên trái, lời bên phải.
+    Side,
+}
+
 /// Chỗ của từng phần, tính từ cài đặt và việc bài có lời hay không.
 struct Layout {
     s: f32,
+    kind: Kind,
+    frame: Rect,
     size: Vec2,
     header: Option<Rect>,
     /// Phần tên chỉ có một dòng, không ảnh bìa: chọn chỉ hiện lời mà bài không có lời.
     brief: bool,
+    /// Hình lớn: ảnh bìa, đĩa hoặc băng, kể cả chỗ cho sóng chạy quanh.
+    art: Option<Rect>,
+    /// Tên bài khi không nằm trong `header`.
+    title: Option<Rect>,
+    /// Có vẽ sóng, dù ở hàng riêng, sau nội dung hay quanh bìa.
+    waving: bool,
+    ring: bool,
     wave: Option<Rect>,
+    bar: Option<Rect>,
     controls: Rect,
+    /// Tâm của ba nút.
+    focus: Pos2,
     place: Place,
     lyrics: Option<Rect>,
 }
@@ -423,7 +378,8 @@ struct Layout {
 impl Layout {
     fn new(v: &Values, origin: Pos2, words: bool) -> Self {
         let s = v.f32("scale");
-        let width = v.f32("width") * s - PAD.x * 2. * s;
+        let inner = v.f32("width") - PAD.x * 2.;
+        let width = inner * s;
         let left = origin.x + PAD.x * s;
         let mut y = origin.y + PAD.y * s;
         let mut take = |height: f32| {
@@ -434,15 +390,57 @@ impl Layout {
         let all = v.str("show") == "all";
         let lyrics = words && shows(v, "lyrics");
         let brief = !lyrics && v.str("show") == "lyrics";
-        let header = (all || brief).then(|| take(if brief { BRIEF } else { HEADER }));
-        let wave = shows(v, "wave").then(|| take(v.f32("wave_height")));
-        let place = match header {
-            Some(_) if all && v.str("controls") == "always" => Place::Row,
-            Some(_) if all => Place::Header,
+        let kind = match v.str("layout") {
+            _ if !all => Kind::Row,
+            "cover" => Kind::Cover,
+            "vinyl" => Kind::Vinyl,
+            "cassette" => Kind::Cassette,
+            "text" => Kind::Text,
+            // Không có lời thì nửa bên phải trống, nên quay về hàng ngang.
+            "side" if lyrics => Kind::Side,
+            _ => Kind::Row,
+        };
+        let lines = v.f32("lyrics_lines") * v.f32("lyrics_size") * LINE;
+        let (mut header, mut art, mut title, mut beside) = (None, None, None, None);
+        match kind {
+            Kind::Row => {
+                header = (all || brief).then(|| take(if brief { BRIEF } else { HEADER }));
+            }
+            Kind::Cover | Kind::Vinyl | Kind::Cassette => {
+                let wide = inner * v.f32("art_size");
+                let high = if kind == Kind::Cassette { wide / art::TAPE } else { wide };
+                art = Some(Rect::from_center_size(take(high).center(), vec2(wide, high) * s));
+                // Tên bài viết ngay trên cuộn băng.
+                title = (kind != Kind::Cassette).then(|| take(TITLE));
+            }
+            Kind::Text => title = Some(take(POSTER)),
+            Kind::Side => {
+                let wide = (inner * 0.34).min(136.);
+                let high = wide + GAP + TITLE;
+                let room = take(high.max(lines));
+                let top = room.center().y - high / 2. * s;
+                let at = |y: f32, h: f32| {
+                    Rect::from_min_size(pos2(left, top + y * s), vec2(wide, h) * s)
+                };
+                (art, title) = (Some(at(0., wide)), Some(at(wide + GAP, TITLE)));
+                let mut words = room;
+                words.min.x += (wide + 18.) * s;
+                beside = Some(words.shrink2(vec2(0., (room.height() - lines * s) / 2.)));
+            }
+        }
+        let waving = shows(v, "wave");
+        let ring =
+            waving && matches!(kind, Kind::Cover | Kind::Vinyl) && v.str("wave_style") == "ring";
+        let behind = all && v.str("wave_place") == "back";
+        let wave = (waving && !ring && !behind).then(|| take(v.f32("wave_height")));
+        let bar = (all && v.str("bar") != "none").then(|| take(BAR));
+        let place = match kind {
+            _ if all && v.str("controls") == "always" => Place::Row,
+            Kind::Row if all => Place::Header,
             _ => Place::Middle,
         };
         let row = (place == Place::Row).then(|| take(CONTROLS));
-        let lyrics = lyrics.then(|| take(v.f32("lyrics_lines") * v.f32("lyrics_size") * LINE));
+        let lyrics = beside.or_else(|| lyrics.then(|| take(lines)));
         let size = vec2(v.f32("width") * s, y - origin.y + (PAD.y - GAP) * s);
         let controls = match (row, header) {
             (Some(row), _) => row,
@@ -450,9 +448,40 @@ impl Layout {
                 let size = vec2(BUTTONS, CONTROLS) * s;
                 Rect::from_min_size(header.max - size + vec2(0., 3. * s), size)
             }
-            _ => Rect::from_center_size(origin + size / 2., vec2(BUTTONS, CONTROLS) * s),
+            _ => {
+                let mut center = art.map_or(origin + size / 2., |art| art.center());
+                // Ảnh bìa ở bên trái có thể hẹp hơn dãy nút.
+                center.x = center.x.max(origin.x + (BUTTONS / 2. + 12.) * s);
+                Rect::from_center_size(center, vec2(BUTTONS, CONTROLS) * s)
+            }
         };
-        Self { s, size, header, brief, wave, controls, place, lyrics }
+        let mut focus = controls.center();
+        if place == Place::Row {
+            match align(v, kind) {
+                Align::Min => focus.x = controls.left() + BUTTONS / 2. * s,
+                Align::Max => focus.x = controls.right() - BUTTONS / 2. * s,
+                Align::Center => {}
+            }
+        }
+        let frame = Rect::from_min_size(origin, size);
+        Self {
+            s,
+            kind,
+            frame,
+            size,
+            header,
+            brief,
+            art,
+            title,
+            waving,
+            ring,
+            wave,
+            bar,
+            controls,
+            focus,
+            place,
+            lyrics,
+        }
     }
 
     /// Nền của các nút khi chúng đè lên nội dung.
@@ -460,16 +489,58 @@ impl Layout {
         self.controls.expand2(vec2(8., 2.) * self.s)
     }
 
+    /// Nút đè lên hình thì cần nền; đè lên chữ thì làm mờ chữ.
+    fn needs_pill(&self) -> bool {
+        self.wave.is_some() || self.art.is_some()
+    }
+
     fn spins(&self, v: &Values) -> bool {
-        self.header.is_some() && !self.brief && v.bool("cover") && v.str("cover_motion") == "spin"
+        let picture = match self.kind {
+            Kind::Row => self.header.is_some() && !self.brief && v.bool("cover"),
+            kind => matches!(kind, Kind::Cover | Kind::Side),
+        };
+        picture && v.str("cover_motion") == "spin"
+    }
+
+    /// Số giây hình quay hết một vòng khi nhạc đang phát.
+    fn turn(&self, v: &Values) -> Option<f32> {
+        match self.kind {
+            Kind::Vinyl => Some(RECORD_TURN),
+            Kind::Cassette => Some(REEL_TURN),
+            _ => self.spins(v).then_some(TURN),
+        }
     }
 
     /// Ba nút: bài trước, phát, bài sau.
     fn buttons(&self) -> [Rect; 3] {
-        let c = self.controls.center();
         [(-40., 26.), (0., CONTROLS), (40., 26.)].map(|(x, side)| {
-            Rect::from_center_size(c + vec2(x * self.s, 0.), Vec2::splat(side * self.s))
+            Rect::from_center_size(self.focus + vec2(x * self.s, 0.), Vec2::splat(side * self.s))
         })
+    }
+
+    /// Chỗ vẽ sóng nằm sau nội dung.
+    fn behind(&self, v: &Values, style: &str) -> Rect {
+        let radius = v.f32("window.radius") * self.s;
+        // Hình chữ nhật lùi vào chừng này thì nằm trọn trong góc bo. Đồi sóng tự né góc.
+        let area = if style == "flow" { self.frame } else { self.frame.shrink(0.3 * radius) };
+        // Khung cao thấp khác nhau nhiều, nên chiều cao là phần của khung.
+        let high = area.height() * (v.f32("wave_height") / 120.).min(1.);
+        let mut middle = area.bottom() - high / 2.;
+        if ["mirror", "string"].contains(&style) {
+            middle = self.art.map_or(area.center().y, |art| art.center().y);
+            middle = middle.clamp(area.top() + high / 2., area.bottom() - high / 2.);
+        }
+        Rect::from_center_size(pos2(area.center().x, middle), vec2(area.width(), high))
+    }
+}
+
+/// Căn lề của tên bài và các nút. Hai bố cục có chỗ cố định cho tên thì luôn ở giữa.
+fn align(v: &Values, kind: Kind) -> Align {
+    match v.str("text_align") {
+        _ if matches!(kind, Kind::Row | Kind::Side) => Align::Center,
+        "left" => Align::LEFT,
+        "right" => Align::RIGHT,
+        _ => Align::Center,
     }
 }
 
@@ -501,7 +572,9 @@ impl Scene {
         }
     }
 
-    fn demo() -> Self {
+    fn demo(v: &Values) -> Self {
+        // Hàng ngang vẫn để khung trống như khi bài không có ảnh.
+        let pictured = v.str("layout") != "row" || v.str("backdrop") == "cover";
         let line = |i: usize| (i as f64 * 10., t("Lời bài hát").to_owned());
         Self {
             now: Some(Arc::new(Playing {
@@ -510,7 +583,7 @@ impl Scene {
                     artist: t("Ca sĩ").into(),
                     album: String::new(),
                 },
-                cover: None,
+                cover: pictured.then(art::demo_cover),
                 playing: false,
                 can_toggle: true,
                 can_next: true,
@@ -552,9 +625,10 @@ impl Scene {
     }
 
     fn seek(&mut self, ui: &mut Ui, layout: &Layout, now: &Playing) {
-        let length = now.length.filter(|_| now.can_seek);
-        if let (Some(area), Some(length)) = (layout.wave, length) {
-            let id = ui.scope_id().with("music-seek");
+        let Some(length) = now.length.filter(|_| now.can_seek) else { return };
+        for (area, name) in [(layout.wave, "music-seek"), (layout.bar, "music-seek-bar")] {
+            let Some(area) = area else { continue };
+            let id = ui.scope_id().with(name);
             let r = ui.interact(area, id, Sense::click_and_drag()).on_hover_cursor(theme::HAND);
             // Bài đổi giữa lúc kéo thì bỏ, không tua nhầm bài mới.
             let started = id.with("track");
@@ -576,6 +650,65 @@ impl Scene {
         }
     }
 
+    fn cover(&self) -> Option<&Arc<session::Cover>> {
+        self.now.as_ref()?.cover.as_ref()
+    }
+
+    fn accent(&self, v: &Values) -> Color32 {
+        match self.cover().filter(|_| v.str("accent_tint") == "cover") {
+            Some(cover) => readable(cover.color, v.color("window.background")),
+            None => v.color("accent"),
+        }
+    }
+
+    /// Phần đã phát, `None` nếu app không báo độ dài bài.
+    fn progress(&self) -> Option<f32> {
+        let Some(now) = &self.now else { return Some(0.) };
+        now.length.map(|l| (self.dragging.unwrap_or(self.at) / l) as f32)
+    }
+
+    fn wave_look<'a>(&self, v: &'a Values, layout: &Layout, motion: &Motion) -> wave::Look<'a> {
+        let cover = self.cover().filter(|_| v.str("wave_tint") == "cover");
+        let (played, rest) = match cover {
+            Some(cover) => {
+                let color = readable(cover.color, v.color("window.background"));
+                (color, theme::tint(color, 0.35))
+            }
+            None => (v.color("wave_color"), v.color("wave_rest")),
+        };
+        let clear = |c| theme::tint(c, v.f32("wave_opacity"));
+        wave::Look {
+            style: match v.str("wave_style") {
+                // Không có bìa lớn để chạy quanh.
+                "ring" => "flow",
+                style => style,
+            },
+            played: clear(played),
+            rest: clear(rest),
+            second: (v.str("wave_tint") == "two").then(|| clear(v.color("wave_second"))),
+            scale: layout.s,
+            phase: motion.phase,
+            radius: 0.,
+        }
+    }
+
+    /// Vẽ nền riêng và sóng nằm sau nội dung.
+    fn draw_back(&self, p: &Painter, layout: &Layout, v: &Values, motion: &Motion, opacity: f32) {
+        if backdrop::custom(v) {
+            let (accent, cover) = (self.accent(v), self.cover());
+            backdrop::draw(p, layout.frame, v, accent, cover, (opacity, layout.s));
+        }
+        if layout.waving && !layout.ring && layout.wave.is_none() {
+            let mut look = self.wave_look(v, layout, motion);
+            look.radius = v.f32("window.radius") * layout.s;
+            // Chữ và nút nằm đè lên nên sóng ở đây luôn nhạt hơn, dù để rõ hết mức.
+            look.played = theme::tint(look.played, 0.6);
+            look.second = look.second.map(|c| theme::tint(c, 0.6));
+            let area = layout.behind(v, look.style);
+            wave::draw(p, area, &motion.levels, None, &look);
+        }
+    }
+
     /// Vẽ toàn bộ. `dt` là `None` với ảnh tĩnh. Trả về `true` nếu lời còn đang cuộn.
     fn draw(
         &self,
@@ -588,30 +721,22 @@ impl Scene {
         let s = layout.s;
         // Nút đè lên lời thì làm mờ lời cho dễ nhìn.
         let mut content = p.clone();
-        if layout.place == Place::Middle && layout.wave.is_none() {
+        if layout.place == Place::Middle && !layout.needs_pill() {
             content.multiply_opacity(1. - 0.85 * self.controls);
         }
         self.draw_header(&content, layout, v, motion);
+        self.draw_art(&content, layout, v, motion);
+        self.draw_title(&content, layout, v);
 
         let now = self.now.as_deref();
-        let shown = self.dragging.unwrap_or(self.at);
-        let length = now.and_then(|n| n.length);
         if let Some(area) = layout.wave {
-            let cover =
-                now.and_then(|n| n.cover.as_ref()).filter(|_| v.str("wave_tint") == "cover");
-            let (played, rest) = match cover {
-                Some(cover) => {
-                    let color = readable(cover.color, v.color("window.background"));
-                    (color, theme::tint(color, 0.35))
-                }
-                None => (v.color("wave_color"), v.color("wave_rest")),
-            };
-            let look = wave::Look { style: v.str("wave_style"), played, rest, scale: s };
-            let progress = match (now, length) {
-                (None, _) => Some(0.),
-                (_, length) => length.map(|l| (shown / l) as f32),
-            };
-            wave::draw(p, area, &motion.levels, progress, &look);
+            let look = self.wave_look(v, layout, motion);
+            wave::draw(p, area, &motion.levels, self.progress(), &look);
+        }
+        if let Some(area) = layout.bar {
+            let colors = (self.accent(v), bar::rest(v.color("digits")));
+            let progress = self.now.as_ref().and_then(|_| self.progress());
+            bar::draw(p, area, v.str("bar"), progress, colors, s);
         }
         let moving =
             layout.lyrics.is_some_and(|area| self.draw_lyrics(&content, area, v, motion, dt));
@@ -636,7 +761,7 @@ impl Scene {
         if middle {
             let pill = layout.pill();
             let back = v.color("window.background").gamma_multiply(0.92);
-            if layout.wave.is_some() {
+            if layout.needs_pill() {
                 p.rect_filled(pill, pill.height() / 2., back);
             }
             if self.dragging.is_some() {
@@ -648,59 +773,154 @@ impl Scene {
         }
         for (i, (rect, icon, _, _, on)) in buttons(now, layout).into_iter().enumerate() {
             let strong = if i == 1 || self.hovered == Some(i) { text } else { label };
-            let color = if on { strong } else { theme::tint(label, 0.35) };
+            let mut color = if on { strong } else { theme::tint(label, 0.35) };
+            if i == 1 && on && v.bool("play_filled") {
+                let accent = self.accent(v);
+                p.circle_filled(rect.center(), rect.height() / 2., accent);
+                color = theme::contrast(accent);
+            }
             theme::draw_icon(p, rect.center(), rect.height() * 0.27, icon, color);
         }
-        if v.bool("times") && layout.place == Place::Row {
-            let font = theme::body(11. * s);
+        // Bố cục chữ đã có thời gian ở trên.
+        if v.bool("times") && layout.place == Place::Row && layout.kind != Kind::Text {
             let c = layout.controls;
             let color = if self.dragging.is_some() { text } else { label };
-            let at = clock(shown);
-            theme::text(p, c.left_center(), Align2::LEFT_CENTER, &at, font.clone(), color);
-            if let Some(length) = now.length {
-                let end = clock(length);
-                theme::text(p, c.right_center(), Align2::RIGHT_CENTER, &end, font, label);
+            let write = |at: Pos2, align, words: &str, color| {
+                art::line(p, at, align, words, face(v, 11. * s, false, color), c.width());
+            };
+            match align(v, layout.kind) {
+                Align::Center => {
+                    write(c.left_center(), Align2::LEFT_CENTER, &clock(shown), color);
+                    if let Some(length) = now.length {
+                        write(c.right_center(), Align2::RIGHT_CENTER, &clock(length), label);
+                    }
+                }
+                // Các nút chiếm một bên nên cả hai mốc dồn sang bên kia.
+                Align::Min => {
+                    write(c.right_center(), Align2::RIGHT_CENTER, &self.times(now), color);
+                }
+                Align::Max => {
+                    write(c.left_center(), Align2::LEFT_CENTER, &self.times(now), color);
+                }
             }
         }
     }
 
-    fn draw_header(&self, p: &Painter, layout: &Layout, v: &Values, motion: &mut Motion) {
+    /// "1:24 / 3:30"
+    fn times(&self, now: &Playing) -> String {
+        let at = clock(self.dragging.unwrap_or(self.at));
+        now.length.map_or(at.clone(), |l| format!("{at} / {}", clock(l)))
+    }
+
+    fn picture<'a>(&'a self, layout: &Layout, v: &'a Values, motion: &Motion) -> art::Picture<'a> {
+        art::Picture {
+            cover: self.cover(),
+            shape: v.str("cover_shape"),
+            angle: layout.spins(v).then_some(motion.angle),
+            line: v.color("label_color"),
+            back: v.color("window.background"),
+            scale: layout.s,
+        }
+    }
+
+    fn draw_art(&self, p: &Painter, layout: &Layout, v: &Values, motion: &Motion) {
+        let Some(area) = layout.art else { return };
+        let accent = self.accent(v);
+        let progress = self.progress().unwrap_or(0.);
+        let mut rect = area;
+        if layout.ring {
+            // Hình phải nằm trọn trong vòng, kể cả bốn góc của ảnh vuông.
+            const INNER: f32 = 0.8;
+            let round =
+                layout.kind == Kind::Vinyl || layout.spins(v) || v.str("cover_shape") == "round";
+            rect = Rect::from_center_size(
+                area.center(),
+                area.size() * if round { 0.75 } else { 0.55 },
+            );
+            let half = area.width() / 2.;
+            let look = self.wave_look(v, layout, motion);
+            wave::ring(p, area.center(), (half * INNER, half), &motion.levels, &look);
+        }
+        match layout.kind {
+            Kind::Vinyl => {
+                let arm = (motion.arm, progress);
+                art::record(p, rect, self.cover(), accent, motion.angle, arm);
+            }
+            Kind::Cassette => {
+                let (title, artist) = self.names();
+                let back = v.color("window.background");
+                let tape = art::Tape {
+                    title: &title,
+                    artist: &artist,
+                    fonts: &|size, strong, color| face(v, size, strong, color),
+                    accent,
+                    shell: v.color("digits").lerp_to_gamma(back, 0.2),
+                    progress,
+                    angle: motion.angle,
+                };
+                art::cassette(p, rect, &tape);
+            }
+            _ => art::picture(p, rect, &self.picture(layout, v, motion)),
+        }
+    }
+
+    /// Tên bài và ca sĩ.
+    fn names(&self) -> (String, String) {
+        match &self.now {
+            Some(now) => (now.track.title.clone(), lyrics::clean_artist(&now.track.artist)),
+            None => (t("Chưa có nhạc đang phát").into(), String::new()),
+        }
+    }
+
+    /// Tên bài đứng riêng, dưới hình hoặc chiếm cả khung.
+    fn draw_title(&self, p: &Painter, layout: &Layout, v: &Values) {
+        let Some(area) = layout.title else { return };
+        let s = layout.s;
+        let (text, label) = (v.color("digits"), v.color("label_color"));
+        let (title, artist) = self.names();
+        let mut rows = vec![];
+        if layout.kind == Kind::Text {
+            rows.push((artist, face(v, 13. * s, false, self.accent(v)), 1));
+            rows.push((title, face(v, 25. * s, true, text), 2));
+            if let Some(now) = self.now.as_deref().filter(|_| v.bool("times")) {
+                rows.push((self.times(now), face(v, 15. * s, false, label), 1));
+            }
+        } else {
+            rows.push((title, face(v, 15.5 * s, true, text), 1));
+            rows.push((artist, face(v, 12.5 * s, false, label), 1));
+        }
+        let align = align(v, layout.kind);
+        let x = align.align_size_within_range(0., area.x_range()).min;
+        let galleys: Vec<_> = rows
+            .into_iter()
+            .filter(|(words, ..)| !words.is_empty())
+            .map(|(words, format, lines)| {
+                let mut job = LayoutJob::single_section(words, format);
+                job.wrap.max_width = area.width();
+                job.wrap.max_rows = lines;
+                // Một hàng thì cắt ở chữ cái cuối còn vừa, hai hàng thì xuống hàng theo từ.
+                job.wrap.break_anywhere = lines == 1;
+                job.halign = align;
+                p.layout_job(job)
+            })
+            .collect();
+        let gap = 3. * s;
+        let height: f32 = galleys.iter().map(|g| g.size().y + gap).sum::<f32>() - gap;
+        let mut y = area.center().y - height / 2.;
+        for galley in galleys {
+            let next = y + galley.size().y + gap;
+            p.galley(pos2(x, y), galley, text);
+            y = next;
+        }
+    }
+
+    fn draw_header(&self, p: &Painter, layout: &Layout, v: &Values, motion: &Motion) {
         let s = layout.s;
         let (text, label) = (v.color("digits"), v.color("label_color"));
         let Some(mut area) = layout.header else { return };
         if v.bool("cover") && !layout.brief {
             let rect = Rect::from_min_size(area.min, Vec2::splat(area.height()));
-            let spin = layout.spins(v);
-            let round = if spin { rect.height() / 2. } else { 6. * s };
-            let radius = CornerRadius::same(round as u8);
-            match self.now.as_ref().and_then(|n| n.cover.as_ref()) {
-                Some(cover) => {
-                    if motion.cover.as_ref().is_none_or(|(old, _)| !Arc::ptr_eq(old, cover)) {
-                        let texture = p.ctx().load_texture(
-                            "cover",
-                            cover.image.clone(),
-                            TextureOptions::LINEAR,
-                        );
-                        motion.cover = Some((cover.clone(), texture));
-                    }
-                    if let Some((_, texture)) = motion.cover.as_ref().filter(|_| spin) {
-                        let edge = theme::tint(label, 0.5);
-                        p.add(disc(texture.id(), rect, motion.angle));
-                        // Viền che mép răng cưa của hình tròn ghép từ tam giác.
-                        p.circle_stroke(rect.center(), round, Stroke::new(1.5 * s, edge));
-                        p.circle_filled(rect.center(), 4. * s, v.color("window.background"));
-                    } else if let Some((_, texture)) = &motion.cover {
-                        let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
-                        let shape = RectShape::filled(rect, radius, Color32::WHITE);
-                        p.add(shape.with_texture(texture.id(), uv));
-                    }
-                }
-                None => {
-                    motion.cover = None;
-                    p.rect_filled(rect, radius, theme::tint(label, 0.2));
-                    theme::draw_icon(p, rect.center(), rect.height() * 0.22, Icon::Music, label);
-                }
-            }
+            art::picture(p, rect, &self.picture(layout, v, motion));
             area.min.x = rect.right() + 12. * s;
         }
         // Chừa chỗ cho nút cài đặt ở góc.
@@ -708,34 +928,39 @@ impl Scene {
         let hover = layout.place == Place::Header && self.now.is_some();
         // Nút chỉ chiếm nửa dưới, nên dòng tên giữ nguyên còn dòng ca sĩ nhường chỗ.
         let below = if hover && self.controls > 0. { area.width() - BUTTONS * s } else { width };
-        let line = |text: String, font, color, width| truncated(p, text, font, color, width);
+        let line = |text: String, size, strong, color, width| {
+            let mut job = LayoutJob::single_section(text, face(v, size * s, strong, color));
+            job.wrap = TextWrapping::truncate_at_width(width);
+            p.layout_job(job)
+        };
         let lines: Vec<(Arc<Galley>, Color32)> = match self.now.as_deref() {
             Some(now) if layout.brief => {
                 let words = [now.track.title.clone(), lyrics::clean_artist(&now.track.artist)];
                 let words = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>();
-                vec![(line(words.join("  ·  "), theme::body(13. * s), label, width), label)]
+                vec![(line(words.join("  ·  "), 13., false, label, width), label)]
             }
             Some(now) => {
                 // Không có hàng nút thì thời gian tạm thay tên ca sĩ khi cần tới.
                 let busy = self.dragging.is_some() || self.controls > 0.5;
                 let second = if hover && busy && v.bool("times") {
-                    let at = clock(self.dragging.unwrap_or(self.at));
-                    now.length.map_or(at.clone(), |l| format!("{at} / {}", clock(l)))
+                    self.times(now)
                 } else {
                     lyrics::clean_artist(&now.track.artist)
                 };
                 [
-                    (now.track.title.clone(), theme::semibold(14.5 * s), text, width),
-                    (second, theme::body(12. * s), label, below),
+                    (now.track.title.clone(), 14.5, true, text, width),
+                    (second, 12., false, label, below),
                 ]
                 .into_iter()
                 .filter(|(words, ..)| !words.is_empty())
-                .map(|(words, font, color, width)| (line(words, font, color, width), color))
+                .map(|(words, size, strong, color, width)| {
+                    (line(words, size, strong, color, width), color)
+                })
                 .collect()
             }
             None => {
                 let words = t("Chưa có nhạc đang phát").into();
-                vec![(line(words, theme::body(13. * s), label, width), label)]
+                vec![(line(words, 13., false, label, width), label)]
             }
         };
         let gap = 3. * s;
@@ -782,12 +1007,9 @@ impl Scene {
             .map(|line| {
                 // Đoạn nhạc dạo giữa bài.
                 let line = if line.is_empty() && synced { "· · ·" } else { line };
-                let mut job = LayoutJob::simple(
-                    line.into(),
-                    theme::semibold(size),
-                    Color32::PLACEHOLDER,
-                    area.width(),
-                );
+                let format = face(v, size, true, Color32::PLACEHOLDER);
+                let mut job = LayoutJob::single_section(line.into(), format);
+                job.wrap.max_width = area.width();
                 job.halign = if left { Align::LEFT } else { Align::Center };
                 p.layout_job(job)
             })
@@ -890,19 +1112,9 @@ impl Scene {
     }
 }
 
-/// Hình tròn cắt từ giữa ảnh, xoay `angle` radian.
-fn disc(texture: TextureId, rect: Rect, angle: f32) -> Mesh {
-    const SIDES: u32 = 64;
-    let mut mesh = Mesh::with_texture(texture);
-    let vertex = |pos, uv| Vertex { pos, uv, color: Color32::WHITE };
-    mesh.vertices.push(vertex(rect.center(), pos2(0.5, 0.5)));
-    for i in 0..SIDES {
-        let a = i as f32 / SIDES as f32 * TAU;
-        let pos = rect.center() + Vec2::angled(a + angle) * rect.width() / 2.;
-        mesh.vertices.push(vertex(pos, pos2(0.5, 0.5) + Vec2::angled(a) * 0.5));
-        mesh.add_triangle(0, i + 1, (i + 1) % SIDES + 1);
-    }
-    mesh
+/// Kiểu chữ theo phông đã chọn.
+fn face(v: &Values, size: f32, strong: bool, color: Color32) -> TextFormat {
+    theme::text_format(v.str("font"), size, strong, color)
 }
 
 /// Chỉnh độ sáng của `color` cho đủ nổi trên nền `back`, giữ sắc màu.
@@ -972,7 +1184,9 @@ mod tests {
         theme::install(&ctx);
         let mut frame = ctx.run_ui(Default::default(), |ui| {
             let words = matches!(scene.words, Some(Lookup::Found(_) | Lookup::Searching));
-            scene.draw(ui.painter(), &Layout::new(v, Pos2::ZERO, words), v, motion, None);
+            let layout = Layout::new(v, Pos2::ZERO, words);
+            scene.draw_back(ui.painter(), &layout, v, motion, 1.);
+            scene.draw(ui.painter(), &layout, v, motion, None);
         });
         frame.textures_delta.clear();
         let texts = frame.shapes.iter().filter_map(|s| match &s.shape {
@@ -989,16 +1203,99 @@ mod tests {
 
     #[test]
     fn every_style_and_state_draws() {
-        for style in ["bars", "mirror", "line", "dots"] {
+        for style in ["bars", "mirror", "line", "dots", "flow", "string", "ring"] {
             let v = values(&[("wave_style", style.into())]);
             let mut motion = Motion { levels: demo_levels(&v), ..Default::default() };
-            assert!(draw(&Scene::demo(), &v, &mut motion).contains(&"1:24".to_owned()));
+            assert!(draw(&Scene::demo(&v), &v, &mut motion).contains(&"1:24".to_owned()));
         }
         let v = values(&[]);
         let texts = draw(&song(Lookup::Searching), &v, &mut Motion::default());
         assert!(texts.iter().any(|t| t == "Đang tìm lời…"), "{texts:?}");
         let texts = draw(&Scene::default(), &v, &mut Motion::default());
         assert_eq!(texts, ["Chưa có nhạc đang phát"]);
+    }
+
+    const LAYOUTS: [&str; 6] = ["row", "cover", "vinyl", "cassette", "text", "side"];
+
+    #[test]
+    fn every_look_draws_its_parts_inside_the_frame() {
+        let options = |key: &str| {
+            let all = settings::schema();
+            let field = all.iter().flat_map(|g| &g.fields).find(|f| f.key == key).unwrap();
+            let crate::widget::FieldKind::Choice(options) = &field.kind else { panic!("{key}") };
+            options.iter().map(|(value, _)| value.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(options("layout"), LAYOUTS);
+        let choices = ["wave_style", "wave_place", "wave_tint", "bar", "cover_shape", "backdrop"];
+        let choices = choices.into_iter().chain(["cover_motion", "text_align", "font", "controls"]);
+        for key in choices {
+            for value in options(key) {
+                for name in LAYOUTS {
+                    let mut v = values(&[("layout", name.into()), ("window.radius", 30.into())]);
+                    v.set(key, value.clone());
+                    let mut motion = Motion { levels: demo_levels(&v), ..Default::default() };
+                    let texts = draw(&Scene::demo(&v), &v, &mut motion);
+                    assert!(texts.iter().any(|t| t == "Tên bài hát"), "{name} {key}={value}");
+                    let l = Layout::new(&v, Pos2::ZERO, true);
+                    let parts = [l.header, l.art, l.title, l.wave, l.bar, l.lyrics];
+                    let mut parts: Vec<_> =
+                        parts.into_iter().flatten().chain(l.buttons()).collect();
+                    parts.push(l.behind(&v, v.str("wave_style")));
+                    let frame = l.frame.expand(0.01);
+                    assert!(parts.iter().all(|r| frame.contains_rect(*r)), "{name} {key}={value}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_needs_a_big_round_or_square_cover() {
+        let layout = |name: &str, more: &[(&str, Value)]| {
+            let mut all = vec![("layout", name.into()), ("wave_style", "ring".into())];
+            all.extend_from_slice(more);
+            Layout::new(&values(&all), Pos2::ZERO, true)
+        };
+        for name in LAYOUTS {
+            let l = layout(name, &[]);
+            let around = ["cover", "vinyl"].contains(&name);
+            assert_eq!((l.ring, l.wave.is_none()), (around, around), "{name}");
+        }
+        assert!(!layout("cover", &[("show", "wave".into())]).ring);
+        assert!(!layout("cover", &[("wave", false.into())]).waving);
+        // Sóng sau nội dung không chiếm hàng nào.
+        let back = layout("row", &[("wave_place", "back".into())]);
+        assert!(back.waving && back.wave.is_none());
+        assert!(back.size.y < layout("row", &[]).size.y);
+    }
+
+    #[test]
+    fn lyrics_beside_the_cover_fall_back_when_there_are_none() {
+        let v = values(&[("layout", "side".into())]);
+        let layout = |words| Layout::new(&v, Pos2::ZERO, words);
+        let (with, without) = (layout(true), layout(false));
+        assert_eq!((with.kind, without.kind), (Kind::Side, Kind::Row));
+        assert!(with.lyrics.unwrap().left() > with.art.unwrap().right());
+        assert!(without.header.is_some() && without.lyrics.is_none());
+        // Nút hiện khi di chuột nằm trên ảnh bìa, và không tràn khỏi khung hẹp.
+        for (width, over) in [(460., false), (220., true)] {
+            let more = [("controls", "hover".into()), ("width", width.into())];
+            let v = values(&[("layout", "side".into()), more[0].clone(), more[1].clone()]);
+            let l = Layout::new(&v, Pos2::ZERO, true);
+            assert!(l.frame.contains_rect(l.pill()));
+            assert_eq!(l.pill().right() > l.lyrics.unwrap().left(), over, "{width}");
+        }
+    }
+
+    #[test]
+    fn buttons_follow_the_alignment() {
+        let focus = |name: &str, align: &str| {
+            let v = values(&[("layout", name.into()), ("text_align", align.into())]);
+            let l = Layout::new(&v, Pos2::ZERO, true);
+            (l.focus.x - l.frame.center().x).signum() * f32::from(l.focus != l.controls.center())
+        };
+        assert_eq!(["left", "center", "right"].map(|a| focus("vinyl", a)), [-1., 0., 1.]);
+        // Hàng ngang có tên cố định bên trái nên không đổi.
+        assert_eq!(["left", "center", "right"].map(|a| focus("row", a)), [0.; 3]);
     }
 
     #[test]
@@ -1163,6 +1460,14 @@ mod tests {
         assert_eq!(seek(act(&layout, &now, at(0.25), at(0.75))), (75., true));
         assert_eq!(seek(act(&layout, &now, at(0.5), at(3.))).0, 100.);
 
+        // Thanh tua dùng được cả khi sóng không ở hàng riêng.
+        let v = values(&[("bar", "wavy".into()), ("wave_place", "back".into())]);
+        let with_bar = Layout::new(&v, Pos2::ZERO, true);
+        let bar = with_bar.bar.unwrap();
+        let on = |part: f32| pos2(bar.left() + bar.width() * part, bar.center().y);
+        assert_eq!(seek(act(&with_bar, &now, on(0.25), on(0.25))).0, 25.);
+        assert_eq!(seek(act(&with_bar, &now, on(0.25), on(0.75))), (75., true));
+
         (now.can_seek, now.can_next) = (false, false);
         assert!(act(&layout, &now, at(0.5), at(0.5)).0.is_empty());
         assert!(act(&layout, &now, next, next).0.is_empty());
@@ -1209,6 +1514,25 @@ mod tests {
         };
         assert_eq!(keys("wave"), ["show", "wave", "scale"]);
         assert_eq!(keys("lyrics"), ["show", "lyrics", "scale"]);
+    }
+
+    #[test]
+    fn settings_without_effect_are_hidden() {
+        let shown = |changes: &[(&str, Value)]| {
+            let v = values(changes);
+            let all = settings::schema();
+            let keys = all.iter().flat_map(|g| &g.fields).map(|f| f.key.clone());
+            keys.filter(|key| relevant(key, &v)).collect::<Vec<_>>()
+        };
+        let has = |changes: &[(&str, Value)], key: &str| shown(changes).contains(&key.to_owned());
+        let ring = [("layout", "vinyl".into()), ("wave_style", "ring".into())];
+        assert!(has(&ring, "art_size") && !has(&ring, "wave_place") && !has(&ring, "cover_shape"));
+        assert!(has(&[], "wave_rest") && !has(&[], "wave_second") && !has(&[], "art_size"));
+        let two = [("wave_tint", "two".into())];
+        assert!(has(&two, "wave_second") && !has(&two, "wave_rest"));
+        assert!(!has(&[("show", "wave".into())], "layout"));
+        assert!(has(&[("backdrop", "cover".into())], "backdrop_blur"));
+        assert!(!has(&[("cover", false.into())], "cover_shape"));
     }
 
     #[test]

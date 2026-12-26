@@ -1,13 +1,64 @@
 //! Hình sóng nhạc, cũng là thanh tua.
 
 use crate::theme;
-use eframe::egui::{Color32, Painter, Rect, Shape, Stroke, pos2, vec2};
+use eframe::egui::epaint::{Mesh, PathStroke};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use std::f32::consts::{PI, TAU};
 
 pub struct Look<'a> {
     pub style: &'a str,
     pub played: Color32,
     pub rest: Color32,
+    /// Màu ở đầu kia khi sóng chuyển màu từ trái sang phải; `rest` khi đó không dùng tới.
+    pub second: Option<Color32>,
     pub scale: f32,
+    /// Chỗ các ngọn sóng đã trôi tới, xem [`drift`].
+    pub phase: f32,
+    /// Góc bo của khung khi sóng nằm sát đáy khung.
+    pub radius: f32,
+}
+
+/// Màu của một phần sóng: một màu, hoặc chuyển dần theo chiều ngang.
+#[derive(Clone, Copy)]
+struct Tone {
+    from: Color32,
+    to: Color32,
+}
+
+impl Tone {
+    /// `part` từ 0 (trái) đến 1 (phải).
+    fn at(self, part: f32) -> Color32 {
+        self.from.lerp_to_gamma(self.to, part.clamp(0., 1.))
+    }
+
+    fn faded(self, share: f32) -> Self {
+        Self { from: theme::tint(self.from, share), to: theme::tint(self.to, share) }
+    }
+
+    fn stroke(self, width: f32, area: Rect) -> PathStroke {
+        if self.from == self.to {
+            return PathStroke::new(width, self.from);
+        }
+        PathStroke::new_uv(width, move |_, at| self.at((at.x - area.left()) / area.width()))
+    }
+}
+
+impl Look<'_> {
+    fn tones(&self) -> [Tone; 2] {
+        match self.second {
+            Some(to) => {
+                let tone = Tone { from: self.played, to };
+                [tone, tone.faded(0.35)]
+            }
+            None => [self.played, self.rest].map(|c| Tone { from: c, to: c }),
+        }
+    }
+}
+
+/// Đưa các ngọn sóng trôi tiếp `dt` giây, nhạc càng lớn càng nhanh.
+pub fn drift(phase: &mut f32, levels: &[f32], dt: f32) {
+    // Quay vòng sau rất lâu để số không lớn tới mức mất độ chính xác.
+    *phase = (*phase + dt * (0.12 + 0.8 * mean(levels))) % 1000.;
 }
 
 /// Vẽ sóng trong `area`. `progress` là phần đã phát, `None` nếu không biết.
@@ -21,9 +72,9 @@ pub fn draw(p: &Painter, area: Rect, levels: &[f32], progress: Option<f32>, look
     left.max.x = split.min(clip.right());
     let mut right = clip;
     right.min.x = split.max(clip.left());
-    for (side, color) in [(left, look.played), (right, look.rest)] {
+    for (side, tone) in [left, right].into_iter().zip(look.tones()) {
         if side.is_positive() {
-            shape(&p.with_clip_rect(side), area, levels, color, look);
+            shape(&p.with_clip_rect(side), area, levels, tone, look);
         }
     }
     if progress.is_some() && look.style == "line" {
@@ -32,8 +83,9 @@ pub fn draw(p: &Painter, area: Rect, levels: &[f32], progress: Option<f32>, look
     }
 }
 
-fn shape(p: &Painter, area: Rect, levels: &[f32], color: Color32, look: &Look<'_>) {
+fn shape(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
     let s = look.scale;
+    let part = |x: f32| (x - area.left()) / area.width();
     let step = area.width() / levels.len() as f32;
     let wide = (step * 0.62).max(1.);
     let x = |i: usize| area.left() + step * (i as f32 + 0.5);
@@ -46,14 +98,15 @@ fn shape(p: &Painter, area: Rect, levels: &[f32], color: Color32, look: &Look<'_
             points.extend(levels.iter().enumerate().map(|(i, l)| pos2(x(i), base - room * l)));
             points.push(pos2(area.right(), base));
             let points = curve(&points);
-            let fill = theme::tint(color, 0.22);
             for pair in points.windows(2) {
                 let quad = vec![pair[0], pair[1], pos2(pair[1].x, base), pos2(pair[0].x, base)];
+                let fill = theme::tint(tone.at(part(pair[0].x)), 0.22);
                 // Từng lát lồi một; cả đường thì lõm nên egui không tô được.
                 p.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
             }
-            p.hline(area.x_range(), base, Stroke::new(1.5 * s, color));
-            p.add(Shape::line(points, Stroke::new(1.6 * s, color)));
+            let ends = vec![pos2(area.left(), base), pos2(area.right(), base)];
+            p.add(Shape::line(ends, tone.stroke(1.5 * s, area)));
+            p.add(Shape::line(points, tone.stroke(1.6 * s, area)));
         }
         "dots" => {
             let side = wide.min(area.height() / 3.);
@@ -61,24 +114,134 @@ fn shape(p: &Painter, area: Rect, levels: &[f32], color: Color32, look: &Look<'_
             for (i, level) in levels.iter().enumerate() {
                 for row in 0..(level * rows).round().max(1.) as usize {
                     let y = area.bottom() - side / 2. - row as f32 * side * 1.5;
-                    p.circle_filled(pos2(x(i), y), side / 2., color);
+                    p.circle_filled(pos2(x(i), y), side / 2., tone.at(part(x(i))));
                 }
             }
         }
+        "flow" => hills(p, area, levels, tone, look),
+        "string" => strings(p, area, levels, tone, look),
         style => {
             for (i, level) in levels.iter().enumerate() {
                 let height = (area.height() * level).max(wide.min(3. * s));
                 let y =
                     if style == "mirror" { area.center().y } else { area.bottom() - height / 2. };
                 let bar = Rect::from_center_size(pos2(x(i), y), vec2(wide, height));
-                p.rect_filled(bar, (wide / 2.).min(3. * s), color);
+                p.rect_filled(bar, (wide / 2.).min(3. * s), tone.at(part(x(i))));
             }
         }
     }
 }
 
+fn mean(levels: &[f32]) -> f32 {
+    levels.iter().sum::<f32>() / levels.len().max(1) as f32
+}
+
+/// Trung bình của ba phần đều nhau: âm trầm, âm giữa, âm cao.
+fn thirds(levels: &[f32]) -> [f32; 3] {
+    let cut = |i: usize| levels.len() * i / 3;
+    std::array::from_fn(|i| mean(&levels[cut(i)..cut(i + 1)]))
+}
+
+/// Góc bo ăn vào đáy khung bao nhiêu ở chỗ cách mép `aside`.
+fn corner(radius: f32, aside: f32) -> f32 {
+    let x = (radius - aside).clamp(0., radius);
+    radius - (radius * radius - x * x).sqrt()
+}
+
+/// Ba lớp đồi trôi ngược chiều nhau: lớp đầu theo âm trầm, lớp cuối theo âm cao.
+fn hills(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
+    // Số ngọn, tốc độ trôi, độ lệch và độ đậm của từng lớp.
+    const LAYERS: [(f32, f32, f32, f32); 3] =
+        [(1.2, 0.16, 0., 0.3), (2.1, -0.21, 0.37, 0.38), (3.1, 0.29, 0.71, 0.46)];
+    // Sát góc bo thì chia mịn hơn để cung tròn không gãy khúc.
+    let mut columns = vec![area.left()];
+    while let Some(x) = columns.last().copied().filter(|x| *x < area.right()) {
+        let aside = (x - area.left()).min(area.right() - x);
+        let step = if aside < look.radius + 4. * look.scale { 0.75 } else { 4. };
+        columns.push((x + step * look.scale).min(area.right()));
+    }
+    let soft = 1. / p.ctx().pixels_per_point();
+    for ((humps, speed, shift, share), loud) in LAYERS.into_iter().zip(thirds(levels)) {
+        let tone = tone.faded(share);
+        let mut mesh = Mesh::default();
+        for (i, x) in columns.iter().copied().enumerate() {
+            let part = (x - area.left()) / area.width();
+            let wave = |humps: f32, speed: f32| {
+                0.5 + 0.5 * (TAU * (part * humps + look.phase * speed + shift)).sin()
+            };
+            // Nhịp chậm chồng lên để các ngọn không cao bằng nhau.
+            let hump = 0.25 + 0.55 * wave(humps, speed) + 0.2 * wave(humps * 0.4, -speed * 0.6);
+            let aside = (x - area.left()).min(area.right() - x);
+            let ground = area.bottom() - corner(look.radius, aside);
+            let top = area.bottom() - area.height() * (0.04 + 0.96 * loud * hump);
+            let top = top.min(ground);
+            let color = tone.at(part);
+            // Mép trên nhòe một điểm ảnh, vì lưới tam giác không được khử răng cưa.
+            mesh.colored_vertex(pos2(x, top - soft), Color32::TRANSPARENT);
+            mesh.colored_vertex(pos2(x, top), color);
+            mesh.colored_vertex(pos2(x, ground), color);
+            if i > 0 {
+                let a = (i as u32 - 1) * 3;
+                for k in [a, a + 1] {
+                    mesh.add_triangle(k, k + 1, k + 3);
+                    mesh.add_triangle(k + 1, k + 3, k + 4);
+                }
+            }
+        }
+        p.add(mesh);
+    }
+}
+
+/// Một sợi dây rung giữa hai đầu cố định, và bóng mờ của nó.
+fn strings(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
+    // Mức trung bình của cả dải hiếm khi cao, nên phóng lên cho dây rung thấy rõ.
+    let [low, middle, high] = thirds(levels).map(|l| (l * 1.7).min(1.));
+    let steps = (area.width() / (2.5 * look.scale)).ceil().clamp(24., 240.) as usize;
+    for (ghost, share) in [(1., 0.35), (0., 1.)] {
+        let points = (0..=steps).map(|i| {
+            let x = i as f32 / steps as f32;
+            let swing = |turns: f32, speed: f32, shift: f32| {
+                (TAU * (x * turns + look.phase * speed + ghost * shift)).sin()
+            };
+            let y = 0.6 * low * swing(1.5, 0.7, 0.2)
+                + 0.42 * middle * swing(4.1, -1.1, 0.35)
+                + 0.28 * high * swing(10.3, 1.7, 0.5);
+            let y = (y * (PI * x).sin()).clamp(-1., 1.) * 0.46;
+            pos2(area.left() + area.width() * x, area.center().y + area.height() * y)
+        });
+        let width = (area.height() / 26.).clamp(1.4 * look.scale, 3. * look.scale);
+        p.add(Shape::line(points.collect(), tone.faded(share).stroke(width, area)));
+    }
+}
+
+/// Các cột đứng quanh một hình tròn, từ bán kính `inner` ra tối đa `outer`. Âm trầm ở dưới, âm cao
+/// ở trên, hai nửa giống nhau.
+pub fn ring(
+    p: &Painter,
+    center: Pos2,
+    (inner, outer): (f32, f32),
+    levels: &[f32],
+    look: &Look<'_>,
+) {
+    let [tone, _] = look.tones();
+    let room = (PI * inner / (4.5 * look.scale)).max(8.) as usize;
+    let half = levels.len().min(room);
+    let step = PI / half.max(1) as f32;
+    let stroke = (step * inner * 0.55).max(1.);
+    for i in 0..half {
+        let level = levels[i * levels.len() / half];
+        let up = i as f32 / half as f32;
+        let long = (outer - inner) * (0.07 + 0.93 * level);
+        for side in [-1., 1.] {
+            let way = Vec2::angled(PI / 2. + side * (i as f32 + 0.5) * step);
+            let ends = [center + way * inner, center + way * (inner + long)];
+            p.line_segment(ends, Stroke::new(stroke, tone.at(up)));
+        }
+    }
+}
+
 /// Đường cong Catmull-Rom qua các điểm, không vượt xuống dưới đáy.
-fn curve(points: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Pos2> {
+fn curve(points: &[Pos2]) -> Vec<Pos2> {
     const STEPS: usize = 4;
     let last = points.len() - 1;
     let base = points[0].y;
@@ -121,6 +284,19 @@ mod tests {
         let area = Rect::from_min_size(pos2(20., 0.), vec2(200., 30.));
         assert_eq!(time_at(area, 120., 60.), 30.);
         assert_eq!((time_at(area, -50., 60.), time_at(area, 900., 60.)), (0., 60.));
+    }
+
+    #[test]
+    fn corners_are_only_cut_near_the_edge() {
+        assert_eq!((corner(20., 0.), corner(20., 20.), corner(20., 300.)), (20., 0., 0.));
+        assert_eq!(corner(0., 0.), 0.);
+        assert!(corner(20., 3.) > corner(20., 10.));
+    }
+
+    #[test]
+    fn every_group_of_tones_counts_even_with_few_bands() {
+        assert_eq!(thirds(&[0.25, 0.25, 0.5, 0.5, 1., 1.]), [0.25, 0.5, 1.]);
+        assert_eq!(thirds(&[]), [0.; 3]);
     }
 
     #[test]

@@ -76,6 +76,34 @@ pub fn digits(name: &str, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(known.0.into()))
 }
 
+/// Phông chữ chọn được cho tên bài và lời bài hát: (giá trị lưu, nhãn).
+#[cfg(windows)]
+pub const TEXT_FONTS: &[(&str, &str)] = &[
+    ("sans", "Segoe UI"),
+    ("serif", "Cambria"),
+    ("mono", "Cascadia"),
+    ("bahnschrift", "Bahnschrift"),
+];
+#[cfg(not(windows))]
+pub const TEXT_FONTS: &[(&str, &str)] =
+    &[("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono"), ("bahnschrift", "Condensed")];
+
+pub fn text_format(font: &str, size: f32, strong: bool, color: Color32) -> egui::TextFormat {
+    let id = match (font, strong) {
+        ("serif", true) => FontId::new(size, FontFamily::Name("serif-bold".into())),
+        ("serif", false) => FontId::new(size, FontFamily::Name("serif".into())),
+        ("mono" | "bahnschrift", _) => digits(font, size),
+        (_, true) => semibold(size),
+        _ => body(size),
+    };
+    let mut format = egui::TextFormat::simple(id, color);
+    if ["mono", "bahnschrift"].contains(&font) {
+        // Hai phông này đổi được độ đậm, và mặc định để mảnh cho chữ số lớn.
+        format.coords.push(b"wght", if strong { 600. } else { 400. });
+    }
+    format
+}
+
 /// Con trỏ khi di chuột vào chỗ bấm được.
 pub const HAND: egui::CursorIcon = egui::CursorIcon::PointingHand;
 
@@ -159,7 +187,8 @@ fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
     }
 
     let mut add = |family: FontFamily, font: Font| {
-        let mut chain = east[usize::from(font == Font::Semibold)].clone();
+        let mut chain =
+            east[usize::from(matches!(font, Font::Semibold | Font::Serif(true)))].clone();
         chain.extend(fallback.iter().cloned());
         if let Some(data) = platform::font(font) {
             let name = format!("{font:?}");
@@ -174,6 +203,8 @@ fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
     add(named("bahnschrift"), Font::Bahnschrift);
     add(named("segoe"), Font::Segoe);
     add(named("mono"), Font::Mono);
+    add(named("serif"), Font::Serif(false));
+    add(named("serif-bold"), Font::Serif(true));
     defs
 }
 

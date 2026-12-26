@@ -369,6 +369,8 @@ pub fn font(font: Font) -> Option<FontData> {
         Font::Bahnschrift => ("bahnschrift.ttf", &[(b"wght", 340.)]),
         Font::Segoe => ("SegUIVar.ttf", &[(b"wght", SEGOE_WEIGHT), (b"opsz", 36.)]),
         Font::Mono => ("CascadiaMono.ttf", &[(b"wght", 300.)]),
+        Font::Serif(false) => ("cambria.ttc", &[]),
+        Font::Serif(true) => ("cambriab.ttf", &[]),
         Font::Zh(false) => ("msyh.ttc", &[]),
         Font::Zh(true) => ("msyhbd.ttc", &[]),
         Font::Ko(false) => ("malgun.ttf", &[]),
