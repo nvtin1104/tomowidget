@@ -392,7 +392,6 @@ mod tests {
         theme::install(&ctx);
         let widget = Clock::new("countdown", "");
         let stored = [
-            ("progress".to_owned(), true.into()),
             ("progress_style".to_owned(), "fill".into()),
             ("window.radius".to_owned(), 18.0.into()),
         ]

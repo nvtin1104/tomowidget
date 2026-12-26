@@ -961,6 +961,24 @@ mod tests {
     }
 
     #[test]
+    fn countdowns_under_an_hour_hide_the_hours() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let clock = Clock::new("countdown", "");
+        let values = Values::resolve(&crate::widget::all_settings(&clock), &Default::default());
+        let now = Now::read();
+        for (minutes, expected) in [(30, "30:00"), (60, "01:00:00"), (90, "01:30:00")] {
+            let mut c = Countdown::new(now);
+            c.start = now.local;
+            c.target = now.local.checked_add(minutes.minutes()).unwrap();
+            c.phase = Phase::Ready;
+            clock.lock().engine.countdowns = vec![c];
+            let texts = render(&ctx, &clock, &values, vec2(172., 66.), vec![]).1;
+            assert_eq!(texts.concat(), expected);
+        }
+    }
+
+    #[test]
     fn ringing_and_missed_alarms_do_not_resize_the_clock() {
         for face in ["minimal", "date", "analog"] {
             let ctx = Context::default();

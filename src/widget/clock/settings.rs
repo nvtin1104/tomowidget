@@ -65,6 +65,12 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
         slider("pad", t("Lề trong"), [4., 40., 1.], 14.),
         color("accent", t("Màu nhấn"), "#DADADA"),
     ];
+    let mut format =
+        F::choice("format", t("Định dạng"), &[("full", "00:05:00"), ("short", "05:00")]);
+    if countdown {
+        // Hẹn 30 phút thì chỉ cần 30:00; lượt từ một giờ trở lên vẫn hiện giờ.
+        format.default = "short".into();
+    }
     let mut digits = vec![
         F::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS),
         slider("weight", t("Độ đậm"), [300., 700., 20.], 340.),
@@ -76,7 +82,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
         color("panel", t("Màu ô số"), "#161616"),
         color("panel_alt", t("Màu ô phần cuối"), "#161616"),
         slider("tail_size", t("Cỡ phần cuối"), [0.4, 1., 0.05], 1.),
-        F::choice("format", t("Định dạng"), &[("full", "00:05:00"), ("short", "05:00")]),
+        format,
         F::choice(
             "separator",
             t("Dấu ngăn"),
@@ -98,7 +104,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     let label =
         if countdown { t("Hiện tiến trình") } else { t("Hiện tiến trình mỗi phút") };
     let mut progress = vec![
-        toggle("progress", label, false),
+        toggle("progress", label, countdown),
         F::choice(
             "progress_style",
             t("Kiểu"),
