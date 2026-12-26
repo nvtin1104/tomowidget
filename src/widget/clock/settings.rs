@@ -98,7 +98,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     let label =
         if countdown { t("Hiện tiến trình") } else { t("Hiện tiến trình mỗi phút") };
     let mut progress = vec![
-        toggle("progress", label, countdown),
+        toggle("progress", label, false),
         F::choice(
             "progress_style",
             t("Kiểu"),
