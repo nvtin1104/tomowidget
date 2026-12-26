@@ -36,11 +36,6 @@ pub(in crate::widget) fn color(key: &str, label: &str, default: &str) -> Setting
     SettingField::new(key, label, FieldKind::Color(swatches), default)
 }
 
-fn paint(key: &str, label: &str, swatches: [&str; 5]) -> SettingField {
-    let all = swatches.map(String::from).to_vec();
-    SettingField::new(key, label, FieldKind::Color(all), swatches[0])
-}
-
 pub(in crate::widget) fn slider(
     key: &str,
     label: &str,
@@ -114,26 +109,9 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
     if countdown {
         progress.push(toggle("progress_grow", t("Đầy dần thay vì vơi dần"), false));
     }
-    // Mỗi lựa chọn có/không ở đây là một ô bật tắt trong mục Add-on.
-    let addons = vec![
-        F::choice("shape", t("Tai mèo"), &[("none", t("Không có")), ("cat", t("Tai mèo"))]),
-        toggle("shape_eyes", t("Mắt nhìn theo chuột"), false),
-        F::choice(
-            "pet",
-            t("Cô gái anime"),
-            &[("none", t("Không có")), ("girl", t("Cô gái anime"))],
-        ),
-        slider("pet_size", t("Kích thước nhân vật"), [0.6, 2., 0.05], 1.),
-        paint("pet_hair", t("Màu tóc"), ["#E8A15C", "#F2D3A0", "#8A5A44", "#5B5F7A", "#F3A9C4"]),
-        paint(
-            "pet_outfit",
-            t("Màu trang phục"),
-            ["#6C8EF2", "#EF6F7F", "#58B38C", "#9B7BE0", "#F0B647"],
-        ),
-    ];
     let mut all = vec![
         SettingGroup::new(t("Giao diện"), look),
-        SettingGroup::new(t("Add-on"), addons),
+        animals(),
         SettingGroup::new(t("Chữ số"), digits),
         SettingGroup::new(t("Tên"), caption),
         SettingGroup::new(t("Tiến trình"), progress),
@@ -284,10 +262,32 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     }
     vec![
         SettingGroup::new(t("Giao diện"), style),
+        animals(),
         SettingGroup::new(t("Định dạng"), format),
         sound(),
     ]
 }
+fn animals() -> SettingGroup {
+    SettingGroup::new(
+        t("Add-on"),
+        vec![
+            SettingField::choice(
+                "shape",
+                t("Động vật"),
+                &[
+                    ("none", t("Không có")),
+                    ("cat", t("Mèo")),
+                    ("dog", t("Chó")),
+                    ("rabbit", t("Thỏ")),
+                    ("bear", t("Gấu")),
+                ],
+            ),
+            toggle("shape_eyes", t("Mắt nhìn theo chuột"), false),
+            toggle("shape_tail", t("Hiện đuôi"), false),
+        ],
+    )
+}
+
 fn sound() -> SettingGroup {
     SettingGroup::new(
         t("Âm báo"),

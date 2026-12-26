@@ -3,17 +3,6 @@
 use eframe::egui::{Color32, Painter, Pos2, Shape, Stroke, vec2};
 use std::f32::consts::TAU;
 
-pub const PINK: Color32 = Color32::from_rgb(0xF5, 0x9A, 0xA8);
-pub const DARK: Color32 = Color32::from_rgb(0x3A, 0x2C, 0x35);
-
-pub fn darker(c: Color32, amount: f32) -> Color32 {
-    c.lerp_to_gamma(DARK, amount)
-}
-
-pub fn lighter(c: Color32, amount: f32) -> Color32 {
-    c.lerp_to_gamma(Color32::WHITE, amount)
-}
-
 /// Bút vẽ theo đơn vị riêng. Mọi mảng tô đều lồi vì egui tô sai hình lõm.
 #[derive(Clone, Copy)]
 pub struct Pen<'a> {
@@ -33,44 +22,14 @@ impl Pen<'_> {
         self
     }
 
-    pub fn edge(&self) -> Stroke {
-        Stroke::new(0.8 * self.k, DARK)
-    }
-
-    pub fn fill(&self, points: impl IntoIterator<Item = (f32, f32)>, color: Color32, edge: Stroke) {
-        let points = points.into_iter().map(|(x, y)| self.at(x, y)).collect();
-        self.p.add(Shape::convex_polygon(points, color, edge));
-    }
-
-    pub fn poly(&self, points: &[(f32, f32)], color: Color32) {
-        self.fill(points.iter().copied(), color, self.edge());
-    }
-
-    /// Phần elip từ góc `from` tới `to`, dây cung khép lại.
-    pub fn arc(
-        &self,
-        c: (f32, f32),
-        r: (f32, f32),
-        [from, to]: [f32; 2],
-        color: Color32,
-        edge: Stroke,
-    ) {
-        const N: usize = 32;
-        let point = |i: usize| {
-            let a = from + (to - from) * i as f32 / N as f32;
-            (c.0 + r.0 * a.cos(), c.1 + r.1 * a.sin())
-        };
-        // Vòng kín thì bỏ điểm cuối vì trùng điểm đầu.
-        let count = if to - from >= TAU { N } else { N + 1 };
-        self.fill((0..count).map(point), color, edge);
-    }
-
-    pub fn blob(&self, c: (f32, f32), r: (f32, f32), color: Color32) {
-        self.arc(c, r, [0., TAU], color, self.edge());
-    }
-
     pub fn dot(&self, c: (f32, f32), r: (f32, f32), color: Color32) {
-        self.arc(c, r, [0., TAU], color, Stroke::NONE);
+        let points = (0..32)
+            .map(|i| {
+                let a = TAU * i as f32 / 32.;
+                self.at(c.0 + r.0 * a.cos(), c.1 + r.1 * a.sin())
+            })
+            .collect();
+        self.p.add(Shape::convex_polygon(points, color, Stroke::NONE));
     }
 
     pub fn line(&self, points: &[(f32, f32)], width: f32, color: Color32) {
@@ -79,13 +38,6 @@ impl Pen<'_> {
             self.p.circle_filled(*end, width / 2. * self.k, color);
         }
         self.p.add(Shape::line(points, Stroke::new(width * self.k, color)));
-    }
-
-    /// Tay, chân, đuôi: nét dày có viền, uốn mềm qua các điểm.
-    pub fn rope(&self, points: &[(f32, f32)], width: f32, color: Color32) {
-        let points = &smooth(points);
-        self.line(points, width + 1.6, DARK);
-        self.line(points, width, color);
     }
 }
 

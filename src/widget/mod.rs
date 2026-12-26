@@ -82,7 +82,7 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 14] = [
+const KEPT_BY_TEMPLATES: [&str; 11] = [
     "window.lock",
     "scale",
     "precision",
@@ -95,10 +95,7 @@ const KEPT_BY_TEMPLATES: [&str; 14] = [
     // Add-on chọn riêng, đi cùng giao diện nào cũng được.
     "shape",
     "shape_eyes",
-    "pet",
-    "pet_size",
-    "pet_hair",
-    "pet_outfit",
+    "shape_tail",
 ];
 
 impl Template {
@@ -250,9 +247,9 @@ pub enum Action {
 pub struct Cx<'a> {
     pub values: &'a Values,
     pub editing: bool,
-    /// Bản xem trước trong app quản lý: chỉ vẽ, không nhận thao tác.
+    /// Bản xem trước có thể phản ứng với chuột nhưng không đổi trạng thái widget.
     pub preview: bool,
-    /// Phần nhận chuột trong khoảng [`Widget::headroom`]; chỗ còn lại cho bấm xuyên qua.
+    /// Phần nhận chuột ngoài khung chính. Chỗ còn lại cho bấm xuyên qua.
     pub hit: Vec<Rect>,
     /// Con trỏ chuột theo tọa độ của `ui`, kể cả khi ở ngoài cửa sổ.
     pub pointer: Option<Pos2>,
@@ -293,13 +290,17 @@ pub trait Widget: Send + Sync {
     fn natural_size(&self, _ui: &Ui, _values: &Values) -> Option<Vec2> {
         None
     }
-    /// Tự vẽ nền khung. Trả về `false` thì app vẽ nền kính thường.
-    fn backdrop(&self, _p: &Painter, _panel: Rect, _values: &Values) -> bool {
+    /// Widget tự vẽ nền trong `ui` để đồng bộ với hiệu ứng tương tác.
+    fn custom_backdrop(&self, _values: &Values) -> bool {
         false
     }
     /// Dải trong suốt phía trên khung mà widget được vẽ vào.
     fn headroom(&self, _values: &Values) -> f32 {
         0.
+    }
+    /// Khoảng trống ngoài khung, ví dụ bên phải cho đuôi.
+    fn extra_space(&self, _values: &Values) -> Vec2 {
+        Vec2::ZERO
     }
     /// Còn việc phải thiết lập nên chưa hiện lên desktop được.
     fn blocked(&self, _values: &Values) -> bool {

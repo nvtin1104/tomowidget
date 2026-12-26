@@ -2,7 +2,7 @@
 //! widget thật, bản xem trước và ảnh của từng mẫu đều vẽ qua đây.
 
 use super::dash::{Display, Ink, Row};
-use super::{frame, pet};
+use super::frame;
 use crate::theme;
 use crate::widget::Values;
 use eframe::egui::{Color32, Painter, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -31,6 +31,8 @@ pub struct Skin<'a> {
     caption: Option<f32>,
     /// Chỗ dành cho đôi mắt phía trên chữ số.
     face: f32,
+    /// Cùng tư thế với khung khi tô tiến trình lên tai.
+    pub ears: [f32; 2],
 }
 
 /// Điều cần hiện ở một thời điểm.
@@ -70,6 +72,7 @@ impl<'a> Skin<'a> {
             digit: DIGIT_SIZE * v.f32("digit_size"),
             caption: v.bool("caption").then(|| v.f32("caption_size")),
             face: frame::face_height(v),
+            ears: [0.; 2],
         }
     }
 
@@ -147,7 +150,7 @@ impl<'a> Skin<'a> {
                 let clip = Rect::from_min_max(pos2(full.left(), top), pos2(right, full.bottom()));
                 let p = p.with_clip_rect(clip.intersect(p.clip_rect()));
                 let color = accent.gamma_multiply(0.24);
-                if !frame::fill(&p, v, full, s, self.radius, color) {
+                if !frame::fill(&p, v, full, s, self.radius, self.ears, color) {
                     p.rect_filled(full, self.radius, color);
                 }
             }
@@ -273,16 +276,18 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
         _ => "00:00:12",
     };
     skin.scale = 1.;
-    let head = vec2(0., pet::height(values, 1.).max(frame::ears(values, 1.)));
-    let full = skin.size(p, text, 0.) + head;
+    let head = vec2(0., frame::ears(values, 1.));
+    let extra = frame::extra(values, 1.);
+    let full = skin.size(p, text, 0.) + head + extra;
     skin.scale = (rect.width() / full.x).min(rect.height() / full.y).min(1.);
     let mut full = Rect::from_center_size(rect.center(), full * skin.scale);
     full.min.y += head.y * skin.scale;
+    full.max -= extra * skin.scale;
     skin.radius *= skin.scale;
     let fill = values.color("window.background").gamma_multiply(values.f32("window.opacity"));
     let edge = if values.bool("window.border") { 0.32 } else { 0. };
     let edge = Stroke::new(1., values.color("window.edge").gamma_multiply(edge));
-    if !frame::body(p, values, full, skin.scale, skin.radius) {
+    if !frame::body(p, values, full, skin.scale, skin.radius, Default::default(), &mut vec![]) {
         p.rect(full, skin.radius, fill, edge, StrokeKind::Inside);
     }
     let fraction = if countdown { 0.7 } else { 0.21 };
@@ -298,7 +303,6 @@ pub fn sample(p: &Painter, rect: Rect, id: &str, values: &Values, caption: &str)
     };
     skin.paint(p, full, &reading);
     frame::sample(p, values, full, skin.scale);
-    pet::sample(p, values, full, skin.scale);
 }
 
 /// `HH:MM:SS` thành `MM:SS` khi được phép và phần giờ bằng 0.
@@ -357,14 +361,16 @@ mod tests {
                     ("scale".to_owned(), 1.5.into()),
                     ("caption".to_owned(), true.into()),
                     ("spacing".to_owned(), 0.2.into()),
-                    ("pet".to_owned(), "girl".into()),
+                    ("shape_tail".to_owned(), true.into()),
+                    ("shape_eyes".to_owned(), true.into()),
                     ("shape".to_owned(), "cat".into()),
                 ]
                 .into();
                 template.apply(&widget.settings(), &mut stored);
                 assert!(!stored.contains_key("spacing"));
                 let values = Values::resolve(&groups, &stored);
-                assert_eq!((values.str("pet"), values.str("shape")), ("girl", "cat"));
+                assert_eq!(values.str("shape"), "cat");
+                assert!(values.bool("shape_tail") && values.bool("shape_eyes"));
                 assert!(values.bool("caption") && values.f32("scale") == 1.5);
                 // Giá trị sai khóa hoặc ngoài khoảng sẽ bị resolve bỏ qua.
                 let mut expected = values.clone();

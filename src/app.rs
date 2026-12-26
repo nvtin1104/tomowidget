@@ -464,6 +464,7 @@ impl Host {
         let scale = ctx.pixels_per_point();
         // Tròn pixel để khung không lệch khỏi vị trí đã lưu.
         let head = (self.widget.headroom(&values) * scale).ceil() as i32;
+        let extra = (self.widget.extra_space(&values) * scale).ceil();
         // Windows làm mờ cả cửa sổ, nên dải trong suốt phía trên khung sẽ hiện thành ô mờ.
         let blur = (values.bool("window.blur") && head == 0, values.f32("window.radius"));
         if let Some(w) = place.window
@@ -496,8 +497,9 @@ impl Host {
         };
         let mut panel = full;
         panel.min.y = (full.top() + head as f32 / scale).min(full.bottom());
+        panel.max = (panel.max - extra / scale).max(panel.min);
         let mut inner = ui.new_child(UiBuilder::new().max_rect(panel));
-        if !self.widget.backdrop(inner.painter(), panel, &values) {
+        if !self.widget.custom_backdrop(&values) {
             glass(&inner, &values);
         }
         let size = self.widget.ui(&mut inner, &mut cx);
@@ -529,13 +531,16 @@ impl Host {
             place.editing = cx.editing;
         }
 
-        let px = ((size.x * scale).ceil() as i32, (size.y * scale).ceil() as i32 + head);
+        let px = (
+            (size.x * scale).ceil() as i32 + extra.x as i32,
+            (size.y * scale).ceil() as i32 + head + extra.y as i32,
+        );
         let Some(actual) = window.rect() else { return };
         let through = place.drag.is_none()
             && win::cursor().is_some_and(|(x, y)| {
                 let at = pos2((x - actual.x) as f32, (y - actual.y) as f32) / scale;
                 actual.contains((x, y))
-                    && y < actual.y + head
+                    && !panel.contains(at)
                     && !hit.iter().any(|r| r.contains(at))
             });
         if place.through != through {
@@ -678,28 +683,21 @@ fn glass(ui: &Ui, v: &Values) {
 
 /// Kích thước widget ở lần vẽ trước, dùng để căn giữa bản xem trước.
 pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui::Rect) {
-    let key = Id::unique(("preview-size", w.manifest().id));
+    let key = ui.scope_id().with("preview-size");
     let mut values = values.clone();
-    let max_scale = match values.str("face") {
-        "analog" => (area.height() - 14.) / 150.,
-        "date" => (area.height() - 14.) / 96.,
-        "minimal" => (area.height() - 14.) / 72.,
-        _ => f32::INFINITY,
-    };
-    let fit = if w.manifest().id == "clock" {
-        max_scale * (area.height() - 40.) / (area.height() - 14.)
-    } else {
-        max_scale
-    };
+    let footer = if values.bool("alarms") { 26. } else { 0. };
     let fit = match w.natural_size(ui, &values) {
-        Some(size) => ((area.height() - 14.) / size.y).min((area.width() - 28.) / size.x),
-        None => fit.min((area.width() - 28.) / 226.),
+        Some(size) => ((area.height() - 14. - footer) / size.y).min((area.width() - 28.) / size.x),
+        None => (area.width() - 28.) / 226.,
     };
     values.limit_scale(fit);
     let values = &values;
     let size: Vec2 = ui.data(|d| d.get_temp(key)).unwrap_or(vec2(200.0, 80.0));
     let head = vec2(0., w.headroom(values));
-    let rect = eframe::egui::Rect::from_center_size(area.center() + head / 2., size);
+    let rect = eframe::egui::Rect::from_center_size(
+        area.center() + (head - w.extra_space(values)) / 2.,
+        size,
+    );
     let mut cx = Cx {
         editing: false,
         values,
@@ -711,7 +709,7 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
     // Ui con tách rời để không đẩy con trỏ bố cục của trang.
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
-    if !w.backdrop(child.painter(), rect, values) {
+    if !w.custom_backdrop(values) {
         glass(&child, values);
     }
     cx.pointer = ui.input(|i| i.pointer.latest_pos());
@@ -1253,6 +1251,78 @@ mod tests {
         assert!(shared.shown_on("limits").is_empty());
         click("Codex", "App hiển thị");
         assert_eq!(shared.shown_on("limits").len(), 1);
+    }
+
+    #[test]
+    fn animal_cards_apply_in_one_click_and_preserve_switches() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let shared =
+            Arc::new(Shared::new(Config::default(), PathBuf::new(), vec![monitor("A", true)]));
+        let mut app = App {
+            shared: shared.clone(),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            tray: None,
+            lang: Lang::Vi,
+        };
+        let mut key = String::new();
+        shared.edit(&ctx, "clock", |c| key = c.add(Default::default(), "Đồng hồ"));
+        let mut draw = |events| {
+            let input = RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 480.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::manager::show(&mut app, ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        draw(vec![]);
+        for (name, shape) in [
+            ("Mèo", "cat"),
+            ("Chó", "dog"),
+            ("Thỏ", "rabbit"),
+            ("Gấu", "bear"),
+            ("Không có", "none"),
+        ] {
+            let shapes = draw(vec![]);
+            let pos = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+                - vec2(0., 46.);
+            for pressed in [true, false] {
+                let press = Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                draw(vec![Event::PointerMoved(pos), press]);
+            }
+            let values = shared.values(&*shared.widgets[0], &key);
+            assert_eq!(values.str("shape"), shape);
+            assert!(values.bool("shape_eyes"));
+            assert_eq!(values.bool("shape_tail"), shape == "cat");
+            if shape == "cat" {
+                shared.edit(&ctx, "clock", |c| {
+                    c.copies
+                        .get_mut(&key)
+                        .unwrap()
+                        .values
+                        .insert("shape_tail".into(), false.into());
+                });
+            }
+        }
     }
 
     #[test]

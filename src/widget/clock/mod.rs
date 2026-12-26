@@ -9,7 +9,6 @@ mod faces;
 mod frame;
 mod panels;
 mod pen;
-mod pet;
 pub(super) mod settings;
 
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Template, Tick, Values, Widget};
@@ -21,6 +20,7 @@ use counter::{Reading, Skin};
 use dash::Display;
 use eframe::egui::{Painter, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use engine::{Countdown, Engine, Now, Phase, duration_text};
+pub use frame::animal_sample;
 use serde_json::Value;
 use settings::Look;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -208,37 +208,26 @@ impl Clock {
         }
         cx.actions.push(Action::StateChanged);
     }
-    fn mood(&self, now: Now) -> pet::Mood {
+    fn mood(&self, now: Now) -> frame::Mood {
         {
             let engine = &mut self.lock().engine;
             if self.id == "timer" {
                 let watch = &engine.stopwatch;
                 match (watch.started.is_some(), watch.elapsed(now.ms) > 0) {
-                    (true, _) => pet::Mood::Running,
-                    (false, true) => pet::Mood::Paused,
-                    (false, false) => pet::Mood::Idle,
+                    (true, _) => frame::Mood::Running,
+                    (false, true) => frame::Mood::Paused,
+                    (false, false) => frame::Mood::Idle,
                 }
             } else {
                 let c = engine.countdown(now);
                 match c.phase {
-                    Phase::Ready => pet::Mood::Idle,
-                    Phase::Running => pet::Mood::Running,
-                    Phase::Paused(_) => pet::Mood::Paused,
-                    Phase::Done if (0..300).contains(&c.late(now)) => pet::Mood::Ringing,
-                    Phase::Done => pet::Mood::Waiting,
+                    Phase::Ready => frame::Mood::Idle,
+                    Phase::Running => frame::Mood::Running,
+                    Phase::Paused(_) => frame::Mood::Paused,
+                    Phase::Done if (0..300).contains(&c.late(now)) => frame::Mood::Ringing,
+                    Phase::Done => frame::Mood::Waiting,
                 }
             }
-        }
-    }
-    /// Mắt của khung và nhân vật trên mép. Lúc hết giờ, bấm vào nhân vật cũng là tắt.
-    fn living(&self, ui: &Ui, cx: &mut Cx<'_>, size: Vec2, now: Now) {
-        let mood = self.mood(now);
-        let panel = Rect::from_min_size(ui.max_rect().min, size);
-        cx.hit.extend(frame::show(ui, cx.values, panel, mood, cx.pointer));
-        let Some(shown) = pet::show(ui, cx.values, panel, mood, cx.preview) else { return };
-        cx.hit.push(shown.area);
-        if shown.clicked {
-            self.press(cx, Some(Press::Reset), now);
         }
     }
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -276,24 +265,30 @@ impl Widget for Clock {
     }
 
     fn headroom(&self, values: &Values) -> f32 {
-        if self.id == "clock" {
-            return 0.;
-        }
-        let scale = values.f32("scale");
-        pet::height(values, scale).max(frame::ears(values, scale))
+        frame::ears(values, values.f32("scale"))
     }
 
-    fn backdrop(&self, p: &Painter, panel: Rect, v: &Values) -> bool {
-        let scale = v.f32("scale");
-        self.id != "clock" && frame::body(p, v, panel, scale, v.f32("window.radius"))
+    fn extra_space(&self, values: &Values) -> Vec2 {
+        frame::extra(values, values.f32("scale"))
+    }
+
+    fn custom_backdrop(&self, values: &Values) -> bool {
+        frame::has_ears(values)
     }
 
     fn natural_size(&self, ui: &Ui, values: &Values) -> Option<Vec2> {
-        if self.id == "clock" {
-            return None;
-        }
         let mut values = values.clone();
         values.set("scale", 1.);
+        let extra = vec2(0., self.headroom(&values)) + self.extra_space(&values);
+        if self.id == "clock" {
+            // Dòng báo thức có chiều cao cố định, được trừ riêng khi thu bản xem trước.
+            let height = match values.str("face") {
+                "analog" => 150.,
+                "date" => 96.,
+                _ => 72.,
+            };
+            return Some(vec2(226., height + frame::face_height(&values)) + extra);
+        }
         let skin = Skin::read(&values);
         let size = if self.id == "countdown" {
             let c = self.lock().engine.countdown(Now::read()).clone();
@@ -303,7 +298,7 @@ impl Widget for Clock {
             let text = stopwatch_text(ms, &values, skin.short());
             skin.size(ui.painter(), &text, TIMER_MIN)
         };
-        Some(size + vec2(0., self.headroom(&values)))
+        Some(size + extra)
     }
 
     fn load_state(&self, state: &Value) {
@@ -398,7 +393,15 @@ impl Widget for Clock {
             let pad = vec2(20., 17.) * scale;
             // Bề rộng tính theo giờ và ngày dài nhất, nên không đổi lúc sang giờ hay sang ngày.
             let mut size = vec2(face.x.max(116. * scale), face.y) + pad * 2.;
-            let center = pos2(full.center().x, full.top() + pad.y + face.y / 2.);
+            let eyes = frame::face_height(v) * scale;
+            size.y += eyes;
+            let center = pos2(full.center().x, full.top() + eyes + pad.y + face.y / 2.);
+            let mood = if self.lock().engine.ringing.is_empty() {
+                frame::Mood::Idle
+            } else {
+                frame::Mood::Ringing
+            };
+            frame::show(ui, cx, mood);
             faces::paint(&p, &look, now.local, look.accent, center, 1.);
             if look.face == "date" {
                 let date = i18n::date(look.date_format, now.local);
@@ -428,17 +431,24 @@ impl Widget for Clock {
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
             return if v.bool("alarms") { self.alarm_footer(ui, cx, size) } else { size };
         }
+        // Nhận bấm trên khung trước để các nút điều khiển vẽ sau được ưu tiên.
+        let mut skin = Skin::read(v);
+        if frame::has_ears(v) {
+            let mood = self.mood(now);
+            let (ears, tapped) = frame::show(ui, cx, mood);
+            skin.ears = ears;
+            if tapped && mood == frame::Mood::Ringing && !cx.preview {
+                self.press(cx, Some(Press::Reset), now);
+            }
+        }
         let t = if cx.preview { 0. } else { controls::reveal(ui, full) };
         if self.id == "countdown" {
-            let size = self.countdown_view(ui, cx, t, now);
-            self.living(ui, cx, size, now);
-            return size;
+            return self.countdown_view(ui, cx, &skin, t, now);
         }
         let (ms, running) = {
             let watch = &self.lock().engine.stopwatch;
             (watch.elapsed(now.ms), watch.started.is_some())
         };
-        let skin = Skin::read(v);
         let text = stopwatch_text(ms, v, skin.short());
         let to_next = 1000 - ms % 1000;
         let size = skin.size(&p, &text, TIMER_MIN);
@@ -472,7 +482,6 @@ impl Widget for Clock {
             };
             ui.ctx().request_repaint_after(Duration::from_millis(wait as u64));
         }
-        self.living(ui, cx, size, now);
         size
     }
 }
@@ -518,17 +527,23 @@ pub fn thumbnail(ui: &Ui, id: &str, area: Rect) {
 }
 
 impl Clock {
-    fn countdown_view(&self, ui: &mut Ui, cx: &mut Cx<'_>, t: f32, now: Now) -> Vec2 {
+    fn countdown_view(
+        &self,
+        ui: &mut Ui,
+        cx: &mut Cx<'_>,
+        skin: &Skin<'_>,
+        t: f32,
+        now: Now,
+    ) -> Vec2 {
         let v = cx.values;
         let scale = v.f32("scale");
         let c = self.lock().engine.countdown(now).clone();
         let done = c.phase == Phase::Done;
         let running = c.phase == Phase::Running;
-        let skin = Skin::read(v);
         let full = ui.max_rect();
         let accent = v.color("accent");
         let p = ui.painter().clone();
-        let size = countdown_size(&p, &skin, &c, now);
+        let size = countdown_size(&p, skin, &c, now);
         let area = Rect::from_min_size(full.min, vec2(full.width().max(size.x), size.y));
         let name = self.title(v);
         if done {
@@ -834,14 +849,14 @@ mod tests {
     }
 
     #[test]
-    fn clicking_the_character_stops_a_finished_countdown() {
+    fn clicking_an_ear_only_stops_a_finished_countdown_on_the_desktop() {
         let ctx = Context::default();
         theme::install(&ctx);
         let clock = Clock::new("countdown", "");
         let mut time = 0.;
         let values = Values::resolve(
             &crate::widget::all_settings(&clock),
-            &[("pet".to_owned(), "girl".into())].into(),
+            &[("shape".to_owned(), "dog".into())].into(),
         );
         let now = Now::read();
         let mut done = Countdown::new(now);
@@ -850,12 +865,12 @@ mod tests {
         clock.lock().engine.countdowns = vec![done];
         assert!(clock.tick(&values).sound.is_some());
         let head = clock.headroom(&values);
-        let mut draw = |events| {
+        let mut draw = |events, preview| {
             time += 0.05;
             let mut cx = Cx {
                 values: &values,
                 editing: false,
-                preview: false,
+                preview,
                 hit: Vec::new(),
                 pointer: None,
                 actions: vec![],
@@ -878,20 +893,20 @@ mod tests {
             assert!(screen.contains_rect(hit), "{hit:?}");
             hit
         };
-        // Chờ nhân vật chạy về chỗ gọi.
-        for _ in 0..100 {
-            draw(vec![]);
-        }
-        let pos = draw(vec![]).left_center() + vec2(12., 0.);
-        for pressed in [true, false] {
-            let (button, modifiers) = (PointerButton::Primary, Default::default());
-            let press = Event::PointerButton { pos, button, pressed, modifiers };
-            draw(vec![Event::PointerMoved(pos), press]);
+        for preview in [true, false] {
+            draw(vec![], preview);
+            let pos = draw(vec![], preview).left_center() + vec2(12., 0.);
+            for pressed in [true, false] {
+                let (button, modifiers) = (PointerButton::Primary, Default::default());
+                let press = Event::PointerButton { pos, button, pressed, modifiers };
+                draw(vec![Event::PointerMoved(pos), press], preview);
+            }
+            assert_eq!(clock.tick(&values).sound.is_some(), preview);
         }
         assert_eq!(clock.lock().engine.countdowns[0].phase, Phase::Ready);
         assert!(clock.tick(&values).sound.is_none());
         // Đang vui mừng thì bấm không khởi động lại gì.
-        draw(vec![]);
+        draw(vec![], false);
         assert!(!clock.running());
     }
 

@@ -79,10 +79,22 @@ These are separate widgets that share their drawing code. A countdown runs for a
 
 Both have five templates: Default, Odometer, Dash LCD, Fill and Paper. They are declared in `src/widget/clock/settings.rs`.
 
-Add-ons work with any template:
+The clock, stopwatch and countdown share cat, dog, rabbit and bear frames. Click an illustrated add-on card to apply a frame or choose None to remove it. Each copy keeps its animal, pointer-tracking eyes and tail across template changes.
 
-- **Cat ears** extend the panel outline and use its colors. Optional eyes follow the pointer.
-- **Anime girl** sits while the timer is idle, walks while it runs, sleeps while it is paused, and calls you when time is up. She is drawn in code, without image files.
+Hover over an animal in the large preview or on the desktop. Each ear responds separately, and the clickable area of the tail follows its motion.
+
+| Animal | Idle | Hover | Click an ear | Click the tail |
+|---|---|---|---|---|
+| Cat | Flicks each ear, curls its tail and blinks slowly | Twitches its whiskers and turns its ears | Winks on that side and flicks the ear twice | Looks back and uncurls its tail |
+| Dog | Wags in bursts, flaps its ears and pants | Pants and wags | Flaps one ear, then the other | Wags faster and sends up two hearts |
+| Rabbit | Raises one ear at a time and bobs its tail twice | Wiggles its nose | Folds the ear and springs back | Bounces its cotton tail twice |
+| Bear | Breathes slowly, nods and yawns | Blushes and squints | Nods off briefly | Tucks its tail and opens its eyes wide |
+
+Each animal starts falling asleep after 30 seconds without interaction. A stationary pointer lets it rest. Move the pointer over its face, ears or tail to wake it. The clock, stopwatch and countdown keep running while the animal sleeps. An alarm or a ringing countdown wakes it immediately.
+
+The cat peeks with the nearer eye, blinks and stretches its tail over 1.9 seconds. The dog shakes its ears and starts wagging over 1.5 seconds. The rabbit lifts the nearer ear first, twitches its nose and bobs its tail over 1.2 seconds. The bear yawns, nods off once more and wakes over 2.5 seconds. Moving the pointer again lets the gesture finish. Clicks still get an immediate response.
+
+Turning off the eyes hides facial expressions. Ear and tail motions still work. Clicking an ear on the desktop also dismisses a ringing countdown. Preview clicks leave the countdown alone.
 
 Clicks in the empty space around an add-on go to the window below.
 

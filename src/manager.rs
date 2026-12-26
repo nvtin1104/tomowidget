@@ -3,9 +3,7 @@
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
-use crate::widget::{
-    Action, Cx, FieldKind, SettingField, SettingGroup, Values, Widget, window_settings,
-};
+use crate::widget::{Action, Cx, FieldKind, SettingField, Values, Widget, window_settings};
 use crate::widget::{music, usage};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use eframe::egui::{
@@ -589,8 +587,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
         // Add-on đứng ngay sau mẫu giao diện, còn nội dung cần xem thì đứng trước phần hình thức.
-        let first =
-            |key: &str| ADDONS.contains(&key) || ["tool", "show", "wave", "lyrics"].contains(&key);
+        let first = |key: &str| ["shape", "tool", "show", "wave", "lyrics"].contains(&key);
         let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()
@@ -600,7 +597,11 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
                 continue;
             }
             heading(ui, &group.title);
-            addons(shared, ui, w, source, &group, &values);
+            if let Some(shape) = group.fields.iter().find(|f| f.key == "shape")
+                && let FieldKind::Choice(options) = &shape.kind
+            {
+                animal_cards(shared, ui, (&m.id, source), item, &values, options);
+            }
             if !group.fields.iter().any(|f| relevant(&f.key, &values)) {
                 continue;
             }
@@ -684,46 +685,6 @@ fn apps(shared: &Shared, ui: &mut Ui, (id, source): (&str, &str), values: &Value
     }
 }
 
-/// Phần gắn thêm vào khung, bật tắt bằng ô ảnh thay vì một dòng cài đặt.
-const ADDONS: [&str; 2] = ["shape", "pet"];
-
-/// Các ô add-on, mỗi ô là ảnh thật của widget đang chỉnh khi gắn riêng phần đó.
-fn addons(
-    shared: &Shared,
-    ui: &mut Ui,
-    w: &dyn Widget,
-    source: &str,
-    group: &SettingGroup,
-    values: &Values,
-) {
-    let all: Vec<_> = group.fields.iter().filter(|f| ADDONS.contains(&f.key.as_str())).collect();
-    if all.is_empty() {
-        return;
-    }
-    let width = card_width(ui.available_width());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = CARD_GAP;
-        for f in all {
-            let FieldKind::Choice(options) = &f.kind else { continue };
-            let Some((with, _)) = options.last() else { continue };
-            let mut look = values.clone();
-            for key in ADDONS {
-                look.set(key, if key == f.key { with.as_str() } else { "none" });
-            }
-            let on = chosen(values, &f.key);
-            if template_card(ui, w, width, &f.label, on, &look) {
-                let new = if on { "none" } else { with.as_str() };
-                shared.edit(ui.ctx(), &w.manifest().id, |c| {
-                    if let Some(item) = c.copies.get_mut(source) {
-                        item.values.insert(f.key.clone(), new.into());
-                    }
-                });
-            }
-        }
-    });
-    ui.add_space(4.);
-}
-
 /// Đang bật add-on. Dải trong suốt của chúng không làm mờ được.
 fn chosen(v: &Values, key: &str) -> bool {
     !matches!(v.str(key), "" | "none")
@@ -795,17 +756,15 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
 /// Mục chỉ có tác dụng khi mục khác đang bật thì ẩn đi cho gọn.
 fn relevant(key: &str, v: &Values) -> bool {
     match key {
-        // Đã có ô bật tắt riêng.
-        "shape" | "pet" => false,
         // Đã có ở đầu trang.
-        "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
+        "shape" | "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
         usage::limits::OTHER_MODELS => usage::limits::chosen(v).contains(&usage::Tool::Antigravity),
         // Kiểu chỉ có vòng thì không có chữ nào.
         "resets" | "digits" | "label_color" if v.str("style") == usage::limits::DIALS => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
             let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
-            !(round || chosen(v, "pet") || chosen(v, "shape"))
+            !(round || chosen(v, "shape"))
         }
         // Chọn chỉ hiện sóng hoặc chỉ hiện lời thì các công tắc này không còn tác dụng.
         "wave" | "lyrics" | "controls" | "cover" | "times" => v.str("show") == "all",
@@ -813,8 +772,7 @@ fn relevant(key: &str, v: &Values) -> bool {
         "wave_color" | "wave_rest" if v.str("wave_tint") == "cover" => false,
         _ if key.starts_with("wave_") => v.bool("wave") || v.str("show") == "wave",
         _ if key.starts_with("lyrics_") => v.bool("lyrics") || v.str("show") == "lyrics",
-        "pet_size" | "pet_hair" | "pet_outfit" => chosen(v, "pet"),
-        "shape_eyes" => chosen(v, "shape"),
+        "shape_tail" | "shape_eyes" => chosen(v, "shape"),
         "window.edge" => v.bool("window.border"),
         "second" | "motion" => v.bool("seconds"),
         "show_target" | "caption_side" | "caption_size" | "caption_color" => v.bool("caption"),
@@ -835,6 +793,45 @@ const CARDS_SHOWN: f32 = 4.35;
 
 fn card_width(room: f32) -> f32 {
     ((room - CARD_GAP * CARDS_SHOWN.floor()) / CARDS_SHOWN).floor()
+}
+
+/// Hiện cả năm lựa chọn trên một hàng, kể cả ở cỡ cửa sổ nhỏ nhất.
+fn animal_cards(
+    shared: &Shared,
+    ui: &mut Ui,
+    (id, source): (&str, &str),
+    item: &crate::config::CopyConfig,
+    values: &Values,
+    options: &[(String, String)],
+) {
+    // Chỉ bật sẵn mắt và đuôi khi mới gắn lần đầu. Ảnh trên thẻ dùng đúng các công tắc sẽ áp dụng.
+    let mut look = values.clone();
+    let defaults = ["shape_eyes", "shape_tail"]
+        .into_iter()
+        .filter(|key| !item.values.contains_key("shape") && !item.values.contains_key(*key));
+    for key in defaults.clone() {
+        look.set(key, true);
+    }
+    let width = ((ui.available_width() + CARD_GAP) / options.len() as f32 - CARD_GAP).floor();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = CARD_GAP;
+        for (animal, label) in options {
+            let on = animal == values.str("shape");
+            look.set("shape", animal.clone());
+            if preview_card(ui, width, label, on, |ui, art, hover| {
+                crate::widget::clock::animal_sample(ui, art, &look, hover);
+            }) && !on
+            {
+                shared.edit(ui.ctx(), id, |c| {
+                    let Some(item) = c.copies.get_mut(source) else { return };
+                    for key in defaults.clone() {
+                        item.values.insert(key.into(), true.into());
+                    }
+                    item.values.insert("shape".into(), animal.clone().into());
+                });
+            }
+        }
+    });
 }
 
 /// Hàng mẫu có sẵn cuộn ngang, mỗi ô là ảnh thật của widget với mẫu đó.
@@ -894,7 +891,9 @@ fn templates(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for (template, selected, look) in &options {
-                if template_card(ui, w, width, &template.name, *selected, look) {
+                if preview_card(ui, width, &template.name, *selected, |ui, art, _| {
+                    w.sample(ui, art, look);
+                }) {
                     shared.edit(ui.ctx(), &id, |c| {
                         if let Some(item) = c.copies.get_mut(source) {
                             template.apply(&own, &mut item.values);
@@ -906,13 +905,12 @@ fn templates(
     });
 }
 
-fn template_card(
+fn preview_card(
     ui: &mut Ui,
-    w: &dyn Widget,
     width: f32,
     name: &str,
     selected: bool,
-    look: &Values,
+    paint: impl FnOnce(&Ui, Rect, bool),
 ) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(width, 100.), Sense::click());
     let r = r.on_hover_cursor(theme::HAND);
@@ -929,7 +927,7 @@ fn template_card(
     ui.painter().rect(rect, theme::RADIUS, CARD, line, StrokeKind::Inside);
     let art = Rect::from_min_size(rect.min + vec2(4., 4.), vec2(width - 8., 68.));
     ui.painter().rect_filled(art, 5., Color32::from_gray(0x3A));
-    w.sample(ui, art.shrink(7.), look);
+    paint(ui, art.shrink(6.), active);
     let at = pos2(rect.center().x, (art.bottom() + rect.bottom()) / 2.);
     let color = if selected { TEXT } else { MUTED };
     theme::text(ui.painter(), at, Align2::CENTER_CENTER, name, theme::semibold(12.), color);
