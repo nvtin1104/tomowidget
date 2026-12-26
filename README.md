@@ -21,7 +21,7 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 
 - **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics, let the cover spin, and color the wave from the cover.
 - **Alarms that keep working.** Alarms ring even when every clock is hidden, as long as TomoWidget is running. Use a built-in sound or upload your own.
-- **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add cat ears or an animated character to a timer.
+- **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add a cat, dog, rabbit or bear frame to any clock or timer.
 - **Several screens.** Drag a widget to any monitor. It returns to its place when you reconnect that monitor.
 - **Six languages.** Tiếng Việt, English, Español, 简体中文, 한국어 and 日本語.
 
