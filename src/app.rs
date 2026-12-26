@@ -872,7 +872,14 @@ mod tests {
             assert_eq!(lock(&app.shared.config).language, lang.code());
             // Không có font thì chữ thành ô vuông.
             let font = eframe::egui::FontId::proportional(13.);
-            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, lang.native_name())), "{lang:?}");
+            let installed = match lang {
+                Lang::Zh => crate::theme::has_font("msyh.ttc"),
+                Lang::Ko => crate::theme::has_font("malgun.ttf"),
+                Lang::Ja => crate::theme::has_font("YuGothM.ttc"),
+                _ => true,
+            };
+            let drawn = ctx.fonts_mut(|f| f.has_glyphs(&font, lang.native_name()));
+            assert!(drawn || !installed, "{lang:?}");
         }
     }
 

@@ -27,7 +27,12 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
 
-      - run: cargo test --locked
+      - name: Run the tests
+        run: |
+          cargo test --locked 2>&1 | tee "$RUNNER_TEMP/test.log" || {
+            grep -A1 -E "FAILED|panicked|^error" "$RUNNER_TEMP/test.log" | sed 's/^/::error::/'
+            exit 1
+          }
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --release --locked
       - run: python tools/package.py

@@ -760,7 +760,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+        // Font dự phòng không đổi được độ đậm.
+        if theme::has_font("SegUIVar.ttf") {
+            assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+        }
         // Còn chỗ cho chữ "giờ", "phút" nằm cách tâm 22.
         assert!(widths[2] < 44., "{widths:?}");
     }

@@ -131,12 +131,22 @@ pub fn install_fonts(ctx: &Context) {
     ctx.set_fonts(fonts(crate::i18n::lang()));
 }
 
+fn font_dir() -> std::path::PathBuf {
+    let dir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
+    std::path::Path::new(&dir).join("Fonts")
+}
+
+/// Windows Server, nơi GitHub chạy test, thiếu một số font mà Windows 11 có sẵn.
+#[cfg(test)]
+pub fn has_font(file: &str) -> bool {
+    font_dir().join(file).exists()
+}
+
 fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
     use crate::i18n::Lang;
     let mut defs = FontDefinitions::default();
     let fallback = defs.families[&FontFamily::Proportional].clone();
-    let dir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
-    let dir = std::path::Path::new(&dir).join("Fonts");
+    let dir = font_dir();
     let load = |file: &str| {
         let data = crate::platform::windows::map_file(&dir.join(file))?;
         Some(FontData::from_blob(Arc::new(data), 0))
