@@ -1,6 +1,6 @@
 # TomoWidget system design
 
-This page describes how TomoWidget 0.1.0 works and what is not done yet. For an introduction, see the [README](../README.md).
+This page describes how TomoWidget 0.2.0 works and what is not done yet. For an introduction, see the [README](../README.md).
 
 - [Architecture](#architecture)
 - [Widget contract](#widget-contract)
@@ -200,7 +200,7 @@ The packages are in `/target/dist` inside the volume.
 ### Release
 
 1. Set the version in `Cargo.toml`, `README.md` and this page, update `docs/release-notes.md`, then commit and push.
-2. Push a tag with the same version, for example `v0.1.0`.
+2. Push a tag with the same version, for example `v0.2.0`.
 
 GitHub Actions (`.github/workflows/release.yml`) then runs the tests and Clippy and builds the app on Windows and in the Linux image. It publishes the release only when both succeed. `tools/package.py` makes the `.zip` file on Windows, or the `.tar.gz` and `.deb` files on Linux, and collects the license texts of every library in the app. To make the same package on your computer, run it after a release build:
 
@@ -212,7 +212,7 @@ The result is in `target\dist`. On Windows, the C runtime is linked into the `.e
 
 ## Status
 
-All six widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.1.0.
+All six widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.2.0.
 
 ### Not built yet
 

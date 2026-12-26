@@ -1,4 +1,11 @@
-First public release of TomoWidget: desktop clocks, countdowns, stopwatches, a music player with lyrics, and usage tracking for Claude Code, Codex and Antigravity.
+TomoWidget now runs on Linux.
+
+## What's new
+
+- **Linux version.** All six widgets are available: clock, countdown, stopwatch, music player with lyrics, AI tokens and AI limits. This is the first Linux release. It has been tested on a virtual X11 screen, but not yet on GNOME, KDE or a real Wayland desktop.
+- **Fixed:** quick clicks on the sound wave sometimes did not move the song to that point. This affected Windows too.
+
+Windows users can replace the old files. Settings and alarms are kept.
 
 ## Install
 
@@ -8,7 +15,7 @@ First public release of TomoWidget: desktop clocks, countdowns, stopwatches, a m
 
 **Other Linux systems with glibc 2.35 or later:** download the `.tar.gz` file, extract it to a folder you will keep and run `tomowidget`.
 
-On Linux, TomoWidget runs on X11, and through XWayland on Wayland desktops. Background blur is not available there. You can compare a download with its `.sha256` file.
+On Linux, TomoWidget runs on X11, and through XWayland on Wayland desktops. Background blur is not available there, and GNOME needs an extension such as AppIndicator to show the tray icon. You can compare a download with its `.sha256` file.
 
 The app starts in Vietnamese. To switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
 
