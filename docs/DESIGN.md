@@ -52,7 +52,7 @@ The app always uses X11, through XWayland on Wayland desktops, because native Wa
 | Closing a menu | Raw XInput2 events for clicks outside and Esc. XWayland does not report clicks in other apps, so there the menu also closes 1.5 seconds after the pointer leaves it. |
 | Tray | StatusNotifierItem over D-Bus. Without a tray, the close button minimizes the window. |
 | Single instance | An abstract Unix socket |
-| Fonts | The first installed font from a list, starting with Inter and Noto Sans. Fonts that lack Vietnamese letters, such as Ubuntu, are left out. |
+| Fonts | The first installed font from a list, starting with Inter and Noto Sans. Fonts that lack Vietnamese letters, such as DejaVu Sans Mono, are used only when nothing else in the list is installed. |
 
 Blur is hidden because X11 has no common way to ask for it (`CAN_BLUR`). The tray, file picker and sound use D-Bus or sockets, so GTK is not needed.
 
@@ -242,7 +242,7 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - [ ] The latest lyric scrolling with a real song. It has been checked by automated tests, and an earlier build was recorded with sample lines.
 - [ ] Hover controls and the music seek bar with a real mouse. They are covered by automated tests.
 - [ ] Lyrics beside the cover with a real song. The layout has been checked with sample lines.
-- [ ] The serif font and the new music styles on Linux.
+- [ ] The music player on Linux with real sound and lyrics. Eight templates have been checked on a virtual screen with a sample MPRIS player.
 
 - [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.
 - [ ] On Linux: the file picker, alarm sounds, and covers downloaded over HTTPS.

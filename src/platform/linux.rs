@@ -459,7 +459,7 @@ pub fn font(font: Font) -> Option<FontData> {
         Font::Segoe => (&["Inter", "Noto Sans Display"], &SANS, SEGOE_WEIGHT),
         Font::Mono => (
             &["Cascadia Mono", "JetBrains Mono"],
-            &["Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"],
+            &["Noto Sans Mono", "Noto Mono", "Liberation Mono", "DejaVu Sans Mono"],
             300.,
         ),
         Font::Serif(bold) => (
@@ -483,18 +483,31 @@ pub fn font(font: Font) -> Option<FontData> {
             if bold { 700. } else { 400. },
         ),
     };
-    first.iter().chain(rest).find_map(|name| {
+    let found = first.iter().chain(rest).filter_map(|name| {
         let families = [Family::Name(name)];
         let query =
             Query { families: &families, weight: Weight(weight as u16), ..Query::default() };
-        let face = INSTALLED.face(INSTALLED.query(&query)?)?;
-        let Source::File(path) = &face.source else { return None };
-        let mut data = FontData::from_blob(Arc::new(super::map_file(path)?), face.index);
-        // Chỉ có tác dụng với font đổi được độ đậm.
-        data.tweak.coords.push(b"wght", weight);
-        data.tweak.scale = shrink(name);
-        Some(data)
-    })
+        Some((*name, INSTALLED.query(&query)?))
+    });
+    let found: Vec<_> = found.collect();
+    // DejaVu Sans Mono và Liberation đời cũ thiếu chữ tiếng Việt, làm dấu rời khỏi chữ. Chỉ dùng
+    // khi không còn font nào khác. Font chữ Hán, Hàn, Nhật thì không cần có chữ Việt.
+    let asian = matches!(font, Font::Zh(_) | Font::Ko(_) | Font::Ja(_));
+    let full = |id| asian || INSTALLED.with_face_data(id, vietnamese).unwrap_or(false);
+    let (name, id) = found.iter().find(|(_, id)| full(*id)).or(found.first())?;
+    let face = INSTALLED.face(*id)?;
+    let Source::File(path) = &face.source else { return None };
+    let mut data = FontData::from_blob(Arc::new(super::map_file(path)?), face.index);
+    // Chỉ có tác dụng với font đổi được độ đậm.
+    data.tweak.coords.push(b"wght", weight);
+    data.tweak.scale = shrink(name);
+    Some(data)
+}
+
+/// Font có những chữ mang hai dấu của tiếng Việt.
+fn vietnamese(data: &[u8], index: u32) -> bool {
+    ttf_parser::Face::parse(data, index)
+        .is_ok_and(|face| "ơưạảấửỹ".chars().all(|c| face.glyph_index(c).is_some()))
 }
 
 pub fn report_config_error(message: &str) {
@@ -524,6 +537,16 @@ mod tests {
         assert_eq!(work_area(right, &all), PxRect { x: 1920, y: 32, w: 2560, h: 1408 });
         assert_eq!(work_area(right, &[left]), right);
         assert_eq!(work_area(right, &[]), right);
+    }
+
+    /// Mỗi loại font phải lấy được font đủ chữ tiếng Việt nếu máy có sẵn.
+    #[test]
+    fn fonts_have_vietnamese_letters() {
+        assert!(!vietnamese(b"hong", 0));
+        for kind in [Font::Body, Font::Semibold, Font::Serif(false), Font::Serif(true)] {
+            let data = font(kind).expect("máy chạy test cần có font Noto");
+            assert!(vietnamese(data.font.as_ref().as_ref(), data.index));
+        }
     }
 
     #[test]

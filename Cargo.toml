@@ -57,6 +57,7 @@ ureq = "3.6.0"
 winit = { version = "0.30.13", default-features = false, features = ["x11"] }
 x11rb = { version = "0.13.2", features = ["randr", "shape", "xinput"] }
 zbus = "5.19.0"
+ttf-parser = { version = "0.25.1", default-features = false }
 
 [profile.release]
 lto = "thin"

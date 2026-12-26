@@ -3845,6 +3845,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tray-icon",
+ "ttf-parser",
  "ureq",
  "windows 0.101.0",
  "winit",
