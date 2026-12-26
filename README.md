@@ -1,8 +1,8 @@
 # TomoWidget
 
-**Desktop widgets for Windows: clocks, timers, a music player, and usage tracking for AI coding tools.**
+**Desktop widgets for Windows and Linux: clocks, timers, a music player, and usage tracking for AI coding tools.**
 
-Version 0.1.0 · Windows only · [System design](docs/DESIGN.md) · [License](LICENSE)
+Version 0.1.0 · Windows and Linux · [System design](docs/DESIGN.md) · [License](LICENSE)
 
 TomoWidget puts small glass panels on your desktop. Place as many as you like on any screen, style each one separately, and manage them all from one window. It is written in Rust with [egui](https://github.com/emilk/egui).
 
@@ -27,14 +27,38 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 
 ## Get started
 
-1. Download the `.zip` file from the [latest release](https://github.com/nvtin1104/tomowidget/releases/latest) and extract it to a folder you will keep. There is no installer. TomoWidget needs 64-bit Windows.
-2. Open `TomoWidget.exe`. The app is not code-signed, so Windows may show a SmartScreen warning the first time. It starts in Vietnamese; to switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
+1. Download the file for your system from the [latest release](https://github.com/nvtin1104/tomowidget/releases/latest), then install and open it as described below.
+2. The app starts in Vietnamese. To switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
 3. Click **Add widget** and choose one.
 4. Drag the widget where you want it. Click its gear to customize it.
 
-Closing the manager window sends it to the system tray and your widgets keep running. To exit, right-click the tray icon and choose **Quit**. Turn on **Start with Windows** in **Settings** to open TomoWidget in the tray when you sign in.
+### Windows
 
-To update, quit TomoWidget and replace the files in that folder. Your settings are kept.
+TomoWidget needs 64-bit Windows. There is no installer: extract the `.zip` file to a folder you will keep and open `TomoWidget.exe`. The app is not code-signed, so Windows may show a SmartScreen warning the first time.
+
+### Linux
+
+TomoWidget needs a 64-bit x86 computer with glibc 2.35 or later, such as Ubuntu 22.04 or Debian 12. It runs on X11, and through XWayland on Wayland desktops.
+
+On Ubuntu, Debian and related systems, install the `.deb` file, then open TomoWidget from the app menu:
+
+```bash
+sudo apt install ./TomoWidget-0.1.0-linux-x64.deb
+```
+
+On other systems, extract the `.tar.gz` file to a folder you will keep and run `tomowidget`. It uses ALSA, OpenGL and X11 libraries that most desktops already have. Install Noto Sans if text shows as boxes, and Noto Sans CJK for Chinese, Korean and Japanese.
+
+Some things differ from Windows:
+
+- Background blur is not available. Transparency needs a desktop with compositing, which most have.
+- GNOME shows tray icons only with an extension such as [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/). Without a tray, closing the manager window minimizes it.
+- On Wayland, a right-click menu closes when the pointer moves away, because TomoWidget cannot see clicks in other apps.
+
+### Everyday use
+
+Closing the manager window sends it to the system tray and your widgets keep running. To exit, right-click the tray icon and choose **Quit**. Turn on **Start with Windows** (**Start at login** on Linux) in **Settings** to open TomoWidget in the tray when you sign in.
+
+To update, quit TomoWidget, then replace the files in that folder or install the new `.deb` file. Your settings are kept.
 
 ### Build from source
 
@@ -44,11 +68,11 @@ Install [Rust](https://rustup.rs), then run:
 cargo build --release
 ```
 
-The app is created at `target\release\tomowidget.exe`.
+The app is created at `target\release\tomowidget.exe`, or `target/release/tomowidget` on Linux. On Linux, first install a C compiler, `pkg-config` and the ALSA headers (`build-essential pkg-config libasound2-dev` on Ubuntu).
 
 ## Before you use it
 
-- **Music** works with apps that report playback to Windows, such as Spotify or YouTube in a browser. Buttons the app does not support are dimmed. The wave follows all sound from your speakers, not only the music.
+- **Music** works with apps that report playback to the system, such as Spotify or YouTube in a browser. On Linux, this means apps that support MPRIS. Buttons the app does not support are dimmed. The wave follows all sound from your speakers, not only the music.
 - **Lyrics** come from [LRCLIB](https://lrclib.net), and not every song has them. When there are none, the lyrics area hides itself.
 - **AI limits** needs the official `claude` or `agy` command-line tool, signed in. Codex needs to have been used at least once. The widget lists any steps still to do.
 - **AI tokens** counts only usage recorded on this computer.
@@ -59,8 +83,9 @@ TomoWidget has no account and no telemetry.
 
 | Data | What happens to it |
 |---|---|
-| Settings and alarms | Stored on your computer in `%APPDATA%\TomoWidget\config` |
+| Settings and alarms | Stored on your computer in `%APPDATA%\TomoWidget\config`, or `~/.config/tomowidget` on Linux |
 | Song title, artist, album and length | Sent to `lrclib.net` to find lyrics. Turn off **Show lyrics from lrclib.net** to stop this. For YouTube, this is the video title and channel name. |
+| Cover art | On Linux, downloaded from the address the music app gives when it is not a file on your computer. On Windows, the music app provides the picture itself. |
 | Speaker audio | Analyzed in memory to draw the wave, never saved or sent |
 | AI tool logs | Read on your computer, never changed or sent |
 | AI limits | Requested by the official Claude Code or Antigravity tool using its own sign-in. TomoWidget does not read your credentials. |

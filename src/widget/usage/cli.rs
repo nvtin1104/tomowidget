@@ -4,7 +4,6 @@
 use super::source::{Limit, Tool};
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
@@ -20,7 +19,6 @@ const TIMEOUT: Duration = Duration::from_secs(45);
 const STALE: Duration = Duration::from_secs(30 * 60);
 /// Không widget nào hỏi tới trong chừng này thì thôi gọi CLI.
 const IDLE: Duration = Duration::from_secs(5);
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const FIVE_HOURS: u64 = 300;
 const WEEK: u64 = 7 * 1440;
@@ -157,11 +155,16 @@ impl Cli {
         if let Some(base) = directories::BaseDirs::new() {
             dirs.push(base.home_dir().join(".local/bin"));
             match self {
-                Self::Claude => dirs.push(base.data_dir().join("npm")),
+                Self::Claude if cfg!(windows) => dirs.push(base.data_dir().join("npm")),
+                Self::Claude => dirs.push(base.home_dir().join(".npm-global/bin")),
                 Self::Antigravity => {
                     dirs.push(base.data_local_dir().join("agy/bin"));
                     dirs.push(base.home_dir().join(".gemini/bin"));
                 }
+            }
+            // App mở từ menu của desktop có thể có PATH rất ngắn.
+            if !cfg!(windows) {
+                dirs.extend(["/usr/local/bin", "/snap/bin"].map(PathBuf::from));
             }
         }
         self.find_in(&dirs)
@@ -169,12 +172,14 @@ impl Cli {
 
     fn find_in(self, dirs: &[PathBuf]) -> Option<PathBuf> {
         let names: &[&str] = match self {
-            Self::Claude => &["claude.exe", "claude.cmd"],
-            Self::Antigravity => &["agy.exe"],
+            Self::Claude if cfg!(windows) => &["claude.exe", "claude.cmd"],
+            Self::Antigravity if cfg!(windows) => &["agy.exe"],
+            Self::Claude => &["claude"],
+            Self::Antigravity => &["agy"],
         };
         dirs.iter()
             .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-            .find(|file| file.is_file())
+            .find(|file| runnable(file))
     }
 
     fn work(self) {
@@ -239,14 +244,30 @@ impl Cli {
     }
 }
 
+#[cfg(windows)]
+fn runnable(file: &Path) -> bool {
+    file.is_file()
+}
+
+#[cfg(not(windows))]
+fn runnable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// Chạy lệnh, gửi `request` rồi đưa từng dòng in ra cho `parse` đến khi có câu trả lời.
 fn run(mut command: Command, request: &str, parse: fn(&[u8]) -> Option<Usage>) -> Option<Usage> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .ok()?;
     let (tx, rx) = mpsc::channel();
@@ -475,6 +496,26 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn finds_the_cli_and_survives_a_broken_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Temp::new("cli");
+        let dirs = [dir.0.join("none"), dir.0.clone()];
+        dir.append("claude", "#!/bin/sh\necho hỏng\nexit 1\n");
+        let exe = dir.0.join("claude");
+        assert_eq!(Cli::Claude.find_in(&dirs), None, "chưa có quyền chạy");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(Cli::Claude.find_in(&dirs).as_ref(), Some(&exe));
+        assert_eq!(Cli::Claude.ask(&exe), None);
+        // Lệnh cat chỉ xong khi stdin đóng, tức là sau khi app đã nhận câu trả lời.
+        let reply = answer(false, "null");
+        let script = format!("#!/bin/sh\nread q\necho '{reply}'\ncat >/dev/null\n");
+        std::fs::write(&exe, script).unwrap();
+        assert_eq!(Cli::Claude.ask(&exe).unwrap().status, Status::NoPlan);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn finds_the_cli_and_survives_a_broken_one() {
         let dir = Temp::new("cli");

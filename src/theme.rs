@@ -1,8 +1,9 @@
 //! Giao diện than chì và trắng ngà: màu, font và các control dùng chung.
 
+use crate::platform::{self, Font, SEGOE_WEIGHT};
 use eframe::egui::{
-    self, Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
-    Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, Context, CornerRadius, FontDefinitions, FontFamily, FontId, Painter,
+    Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -43,8 +44,6 @@ pub fn card() -> egui::Frame {
     egui::Frame::NONE.fill(CARD).stroke(hairline()).corner_radius(RADIUS).inner_margin(12.0)
 }
 
-const SEGOE_WEIGHT: f32 = 330.;
-
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
@@ -64,8 +63,13 @@ pub fn digits_weighted(p: &Painter, at: Pos2, s: &str, size: f32, strong: f32, c
 }
 
 /// Họ font chữ số chọn được: (giá trị lưu, nhãn).
+#[cfg(windows)]
 pub const DIGIT_FONTS: &[(&str, &str)] =
     &[("bahnschrift", "Bahnschrift"), ("segoe", "Segoe UI"), ("mono", "Cascadia")];
+/// Font thật tùy máy nên gọi theo kiểu.
+#[cfg(not(windows))]
+pub const DIGIT_FONTS: &[(&str, &str)] =
+    &[("bahnschrift", "Condensed"), ("segoe", "Sans"), ("mono", "Mono")];
 
 pub fn digits(name: &str, size: f32) -> FontId {
     let known = DIGIT_FONTS.iter().find(|(v, _)| *v == name).unwrap_or(&DIGIT_FONTS[0]);
@@ -131,69 +135,45 @@ pub fn install_fonts(ctx: &Context) {
     ctx.set_fonts(fonts(crate::i18n::lang()));
 }
 
-fn font_dir() -> std::path::PathBuf {
-    let dir = std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into());
-    std::path::Path::new(&dir).join("Fonts")
-}
-
-/// Windows Server, nơi GitHub chạy test, thiếu một số font mà Windows 11 có sẵn.
-#[cfg(test)]
-pub fn has_font(file: &str) -> bool {
-    font_dir().join(file).exists()
-}
-
 fn fonts(lang: crate::i18n::Lang) -> FontDefinitions {
     use crate::i18n::Lang;
     let mut defs = FontDefinitions::default();
     let fallback = defs.families[&FontFamily::Proportional].clone();
-    let dir = font_dir();
-    let load = |file: &str| {
-        let data = crate::platform::windows::map_file(&dir.join(file))?;
-        Some(FontData::from_blob(Arc::new(data), 0))
-    };
 
     // Cùng một mã chữ Hán có nét khác nhau giữa các nước, nên font của ngôn ngữ đang dùng đứng
     // trước. Các font kia vẫn có mặt để hiện đúng tên do người dùng nhập.
-    let (zh, ko, ja) = (
-        ["msyh.ttc", "msyhbd.ttc"],
-        ["malgun.ttf", "malgunbd.ttf"],
-        ["YuGothM.ttc", "YuGothB.ttc"],
-    );
-    let order = match lang {
-        Lang::Ja => [ja, zh, ko],
-        Lang::Ko => [ko, zh, ja],
-        _ => [zh, ja, ko],
+    let order: [fn(bool) -> Font; 3] = match lang {
+        Lang::Ja => [Font::Ja, Font::Zh, Font::Ko],
+        Lang::Ko => [Font::Ko, Font::Zh, Font::Ja],
+        _ => [Font::Zh, Font::Ja, Font::Ko],
     };
     let mut east = [Vec::new(), Vec::new()];
-    for files in order {
-        for (list, file) in east.iter_mut().zip(files) {
-            if let Some(data) = load(file) {
-                defs.font_data.insert(file.to_owned(), Arc::new(data));
-                list.push(file.to_owned());
+    for of in order {
+        for (list, bold) in east.iter_mut().zip([false, true]) {
+            if let Some(data) = platform::font(of(bold)) {
+                let name = format!("{:?}", of(bold));
+                defs.font_data.insert(name.clone(), Arc::new(data));
+                list.push(name);
             }
         }
     }
 
-    let mut add = |family: FontFamily, file: &str, axes: &[(&[u8; 4], f32)]| {
-        let bold = family == FontFamily::Name("semibold".into());
-        let mut chain = east[usize::from(bold)].clone();
+    let mut add = |family: FontFamily, font: Font| {
+        let mut chain = east[usize::from(font == Font::Semibold)].clone();
         chain.extend(fallback.iter().cloned());
-        if let Some(mut data) = load(file) {
-            for (tag, value) in axes {
-                data.tweak.coords.push(*tag, *value);
-            }
-            let name = format!("{family:?}");
+        if let Some(data) = platform::font(font) {
+            let name = format!("{font:?}");
             defs.font_data.insert(name.clone(), Arc::new(data));
             chain.insert(0, name);
         }
         defs.families.insert(family, chain);
     };
     let named = |n: &str| FontFamily::Name(n.into());
-    add(FontFamily::Proportional, "segoeui.ttf", &[]);
-    add(named("semibold"), "seguisb.ttf", &[]);
-    add(named("bahnschrift"), "bahnschrift.ttf", &[(b"wght", 340.0)]);
-    add(named("segoe"), "SegUIVar.ttf", &[(b"wght", SEGOE_WEIGHT), (b"opsz", 36.0)]);
-    add(named("mono"), "CascadiaMono.ttf", &[(b"wght", 300.0)]);
+    add(FontFamily::Proportional, Font::Body);
+    add(named("semibold"), Font::Semibold);
+    add(named("bahnschrift"), Font::Bahnschrift);
+    add(named("segoe"), Font::Segoe);
+    add(named("mono"), Font::Mono);
     defs
 }
 

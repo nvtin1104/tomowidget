@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(not(windows))]
-compile_error!("TomoWidget hiện chỉ hỗ trợ Windows.");
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("TomoWidget hiện chỉ hỗ trợ Windows và Linux.");
 
 mod app;
 mod config;
@@ -17,11 +17,11 @@ mod widget;
 
 use eframe::egui::{IconData, ViewportBuilder};
 
-/// Tham số dùng khi khởi động cùng Windows: chạy thẳng xuống khay.
+/// Tham số dùng khi khởi động cùng máy: chạy thẳng xuống khay.
 pub const TRAY_ARG: &str = "--tray";
 
 fn main() -> eframe::Result {
-    let Some(instance) = platform::windows::Instance::acquire(r"Local\TomoWidget.show") else {
+    let Some(instance) = platform::Instance::acquire() else {
         return Ok(());
     };
     let start_hidden = std::env::args().any(|a| a == TRAY_ARG);
@@ -38,6 +38,7 @@ fn main() -> eframe::Result {
         viewport,
         renderer: eframe::Renderer::Glow,
         centered: true,
+        event_loop_builder: platform::event_loop(),
         ..Default::default()
     };
     eframe::run_native(

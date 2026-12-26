@@ -445,6 +445,6 @@ mod tests {
     fn missing_files_fall_back_to_the_chime() {
         assert_eq!(label("file:không có.mp3"), "Chuông (thiếu tệp)");
         assert!(source("file:không có.mp3").is_some());
-        assert_eq!(file_path(r"file:..\..\a.mp3").unwrap(), folder().join("a.mp3"));
+        assert_eq!(file_path("file:../../a.mp3").unwrap(), folder().join("a.mp3"));
     }
 }

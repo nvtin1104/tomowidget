@@ -4,10 +4,21 @@ use super::cli::{Cli, Status};
 use super::source::{self, Tool};
 use crate::i18n::t;
 use std::io;
-use std::os::windows::process::CommandExt;
 use std::process::Command;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Lệnh cài chính thức của Codex, Claude Code và Antigravity.
+#[cfg(windows)]
+pub const INSTALL: [&str; 3] = [
+    "irm https://chatgpt.com/codex/install.ps1 | iex",
+    "irm https://claude.ai/install.ps1 | iex",
+    "irm https://antigravity.google/cli/install.ps1 | iex",
+];
+#[cfg(not(windows))]
+pub const INSTALL: [&str; 3] = [
+    "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    "curl -fsSL https://claude.ai/install.sh | bash",
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+];
 
 pub struct Step {
     pub title: &'static str,
@@ -45,7 +56,7 @@ pub fn steps(tool: Tool) -> [Step; 2] {
         return [
             Step {
                 title: t("Cài Codex"),
-                command: "irm https://chatgpt.com/codex/install.ps1 | iex",
+                command: INSTALL[0],
                 done: data.status != source::Status::Missing,
             },
             Step {
@@ -58,9 +69,9 @@ pub fn steps(tool: Tool) -> [Step; 2] {
     let status = cli.usage().status;
     let old = status == Status::Outdated;
     let install = match (cli, old) {
-        (Cli::Claude, false) => "irm https://claude.ai/install.ps1 | iex",
+        (Cli::Claude, false) => INSTALL[1],
         (Cli::Claude, true) => "claude update",
-        (Cli::Antigravity, false) => "irm https://antigravity.google/cli/install.ps1 | iex",
+        (Cli::Antigravity, false) => INSTALL[2],
         (Cli::Antigravity, true) => "agy update",
     };
     [
@@ -84,23 +95,87 @@ pub fn steps(tool: Tool) -> [Step; 2] {
     ]
 }
 
-/// Mở một cửa sổ PowerShell chạy lệnh của bước đó, để người dùng theo dõi và trả lời nếu cần.
+/// Mở một cửa sổ lệnh chạy lệnh của bước đó, để người dùng theo dõi và trả lời nếu cần.
 pub fn run(tool: Tool, step: &Step) -> io::Result<()> {
     let exe = Cli::of(tool).and_then(Cli::find);
     let script = script(step.command, exe.map(|p| p.to_string_lossy().into_owned()).as_deref());
+    open(script)?;
+    recheck(tool);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn open(script: String) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // Mở qua `start` để cửa sổ mới có đầu vào và đầu ra riêng, kể cả khi app chạy từ terminal.
     // Lệnh đi qua biến môi trường nên không phải thoát ký tự cho cmd.
     Command::new("cmd.exe")
         .raw_arg(r#"/c start "" powershell.exe -NoLogo -NoExit -Command iex $env:TOMOWIDGET_SETUP"#)
         .env("TOMOWIDGET_SETUP", script)
         .creation_flags(CREATE_NO_WINDOW)
-        .spawn()?;
-    recheck(tool);
-    Ok(())
+        .spawn()
+        .map(drop)
+}
+
+/// Không có cách chung để mở terminal, nên thử lần lượt. Lệnh đi qua tham số chứ không qua biến
+/// môi trường, vì có terminal chỉ nhờ một tiến trình có sẵn mở thêm cửa sổ.
+#[cfg(not(windows))]
+fn open(script: String) -> io::Result<()> {
+    const TERMINALS: [(&str, &[&str]); 16] = [
+        ("xdg-terminal-exec", &[]),
+        ("x-terminal-emulator", &["-e"]),
+        ("ptyxis", &["--"]),
+        ("gnome-terminal", &["--"]),
+        ("kgx", &["--"]),
+        ("konsole", &["-e"]),
+        ("xfce4-terminal", &["-x"]),
+        ("mate-terminal", &["-x"]),
+        ("cosmic-term", &["--"]),
+        ("ghostty", &["-e"]),
+        ("kitty", &[]),
+        ("alacritty", &["-e"]),
+        ("foot", &[]),
+        ("wezterm", &["start", "--"]),
+        ("urxvt", &["-e"]),
+        ("xterm", &["-e"]),
+    ];
+    for (name, args) in TERMINALS {
+        match Command::new(name).args(args).args(["bash", "-c", &script]).spawn() {
+            Ok(mut child) => {
+                // Đợi ở luồng khác để tiến trình đã đóng không nằm lại.
+                std::thread::spawn(move || child.wait());
+                return Ok(());
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "không tìm thấy terminal nào"))
+}
+
+/// Gọi CLI bằng đường dẫn đầy đủ nếu đã tìm thấy, và giữ cửa sổ mở sau khi lệnh xong.
+#[cfg(not(windows))]
+fn script(command: &str, exe: Option<&str>) -> String {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let command = match (command.split_once(' ').unwrap_or((command, "")), exe) {
+        (("claude" | "agy", rest), Some(exe)) => format!("{} {rest}", quote(exe)),
+        // `pipefail` để tải hỏng cũng tính là lỗi.
+        (("curl", _), _) => format!(
+            "echo {}; if bash -o pipefail -c {}; then echo {}; else echo {}; fi",
+            quote(t("Đang tải và cài, có thể mất vài phút. Đừng đóng cửa sổ này.")),
+            quote(command),
+            quote(t("Đã cài xong. Bạn có thể đóng cửa sổ này và quay lại TomoWidget.")),
+            quote(t("Chưa cài được. Xem lỗi ở trên rồi bấm Chạy lại trong TomoWidget.")),
+        ),
+        _ => command.to_owned(),
+    };
+    format!("export PATH=\"$HOME/.local/bin:$PATH\"; {}; exec bash", command.trim_end())
 }
 
 /// PATH của app có thể đã cũ so với lúc cài CLI, nên nạp lại, và gọi CLI bằng đường dẫn đầy đủ nếu
 /// đã tìm thấy.
+#[cfg(windows)]
 fn script(command: &str, exe: Option<&str>) -> String {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
     let command = match (command.split_once(' ').unwrap_or((command, "")), exe) {
@@ -136,6 +211,27 @@ pub fn recheck(tool: Tool) {
 mod tests {
     use super::*;
 
+    /// Chạy thật bằng bash, thay `exec bash` ở cuối để không chờ người dùng gõ.
+    #[cfg(not(windows))]
+    #[test]
+    fn commands_run_in_bash() {
+        let run = |command, exe| {
+            let script = script(command, exe);
+            let script = script.strip_suffix("; exec bash").unwrap();
+            let out = Command::new("bash").args(["-c", script]).output().unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run("claude auth login", Some("/bin/echo")), "auth login\n");
+        assert!(script("agy", Some("/a'b/agy")).contains(r"'/a'\''b/agy'"));
+        assert!(script("agy", None).contains("; agy; exec bash"));
+        // Tải hỏng thì phải báo hỏng, dù phần sau dấu | vẫn chạy được.
+        let out = run("curl -fsS file:///khong/co | sh", None);
+        assert!(
+            out.contains(t("Chưa cài được. Xem lỗi ở trên rồi bấm Chạy lại trong TomoWidget."))
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn commands_use_the_cli_that_was_found() {
         let run = |command, exe| script(command, exe).split_once("; ").unwrap().1.to_owned();

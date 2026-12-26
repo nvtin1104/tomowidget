@@ -12,7 +12,7 @@ This page describes how TomoWidget 0.1.0 works and what is not done yet. For an 
 
 ## Architecture
 
-TomoWidget is one Windows process with one manager window and one transparent window per visible widget. Only one copy runs at a time; opening it again shows the manager window of the running copy.
+TomoWidget is one process with one manager window and one transparent window per visible widget. Only one copy runs at a time; opening it again shows the manager window of the running copy.
 
 | Part | Source | Responsibility |
 |---|---|---|
@@ -21,11 +21,11 @@ TomoWidget is one Windows process with one manager window and one transparent wi
 | Widget framework | `src/widget/mod.rs` | `Widget` trait, settings schema, templates, registry |
 | Widgets | `src/widget/{clock,music,usage}/` | Behavior and drawing of each widget |
 | Configuration | `src/config.rs` | JSON storage and version upgrades |
-| Windows calls | `src/platform/windows.rs` | Win32: monitors, window styles, blur, single instance. Uses physical pixels. |
+| System calls | `src/platform/{windows,linux}.rs` | Monitors, window styles, blur, fonts, single instance: Win32 or X11. Uses physical pixels. `src/platform/mod.rs` holds the shared part. |
 | Shared UI | `src/theme.rs`, `src/menu.rs`, `src/tray.rs` | Colors, fonts, controls, right-click menu, tray icon |
 | Sound | `src/sound.rs` | Built-in and uploaded alarm sounds |
 | Languages | `src/i18n.rs`, `src/i18n/table.rs` | Translation lookup and strings |
-| Logo | `src/logo.rs`, `build.rs` | One vector logo for the window, the tray and the `.exe` icon |
+| Logo | `src/logo.rs`, `build.rs` | One vector logo for the window, the tray, the `.exe` icon and the Linux icon files (`examples/icon.rs`) |
 
 ### Threads
 
@@ -39,6 +39,22 @@ The UI thread draws and must not wait for anything. Slow work runs elsewhere and
 The app uses the `glow` renderer because `wgpu` draws an opaque background for transparent child windows on Windows. A widget returns the size it wants and the app resizes its window. Windows blurs a whole window, so blur turns off when an add-on needs clear space above the panel.
 
 Positions are stored relative to a monitor. If that monitor is disconnected, the widget moves to the main screen temporarily. It returns when the monitor is back, unless you moved it in the meantime.
+
+### Linux
+
+The app always uses X11, through XWayland on Wayland desktops, because native Wayland does not let an app place its own windows. `src/platform/linux.rs` provides the same functions as `windows.rs`:
+
+| Need | How it works |
+|---|---|
+| Monitors | RandR. A monitor is identified by its port, such as `DP-1`. |
+| No focus stealing | Widgets clear the input hint, and set it while an alarm is being edited. They are first created hidden, then shown once this is set. |
+| Click-through | An empty input region through the Shape extension |
+| Closing a menu | Raw XInput2 events for clicks outside and Esc. XWayland does not report clicks in other apps, so there the menu also closes 1.5 seconds after the pointer leaves it. |
+| Tray | StatusNotifierItem over D-Bus. Without a tray, the close button minimizes the window. |
+| Single instance | An abstract Unix socket |
+| Fonts | The first installed font from a list, starting with Inter and Noto Sans. Fonts that lack Vietnamese letters, such as Ubuntu, are left out. |
+
+Blur is hidden because X11 has no common way to ask for it (`CAN_BLUR`). The tray, file picker and sound use D-Bus or sockets, so GTK is not needed.
 
 ## Widget contract
 
@@ -102,10 +118,10 @@ Clicks in the empty space around an add-on go to the window below.
 
 | Part | How it works |
 |---|---|
-| Playback | Reads and controls the Windows media session. It prefers a session that is playing, and estimates the position between updates because many apps report it rarely. |
-| Sound wave | Captures the default output (WASAPI loopback) and splits it into bands with a 2,048-sample FFT. Capture stops while paused or hidden. |
+| Playback | Reads and controls the Windows media session, or MPRIS players over D-Bus on Linux. It prefers a session that is playing, and estimates the position between updates because many apps report it rarely. |
+| Sound wave | Captures the default output (WASAPI loopback, or the `.monitor` source of PulseAudio or PipeWire) and splits it into bands with a 2,048-sample FFT. Capture stops while paused or hidden. |
 | Lyrics | Looks up the song on LRCLIB one second after it settles and keeps results in memory only. |
-| Cover | Reduced to a 256-pixel square. Its most vivid color can be used for the wave. |
+| Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Reduced to a 256-pixel square. Its most vivid color can be used for the wave. |
 
 - **Display:** everything, wave only, or lyrics only. Wave only never contacts LRCLIB.
 - **Controls:** always shown or on hover. Wave only and lyrics only always use hover.
@@ -139,13 +155,13 @@ The tools contact their own servers and send no messages, so this costs no token
 
 ## Configuration
 
-Settings are stored in `%APPDATA%\TomoWidget\config\config.json`. Set `TOMOWIDGET_CONFIG_DIR` to use another folder for testing. The app still allows only one running copy.
+Settings are stored in `%APPDATA%\TomoWidget\config\config.json`, or `~/.config/tomowidget/config.json` on Linux. Set `TOMOWIDGET_CONFIG_DIR` to use another folder for testing. The app still allows only one running copy.
 
 The current format is version 7. Files from versions 2 to 6 are upgraded automatically, and the original is first saved beside it, for example as `config.v6.json`. A file that is damaged or older than version 2 is also saved, then replaced with defaults. Existing backups are never overwritten. A file from an unknown version is left alone and reported as an error.
 
 ## Languages
 
-Vietnamese is both the default language and the lookup key for translations. Wrap new text in `t("…")` or `tf("… {}", value)`, then add a row to `src/i18n/table.rs`. A test fails if a string is missing from the table. Chinese, Korean and Japanese use fonts included with Windows.
+Vietnamese is both the default language and the lookup key for translations. Wrap new text in `t("…")` or `tf("… {}", value)`, then add a row to `src/i18n/table.rs`. A test fails if a string is missing from the table. Chinese, Korean and Japanese use fonts included with Windows, or Noto Sans CJK and similar fonts on Linux.
 
 ## Development
 
@@ -167,18 +183,32 @@ Five tests are ignored by default because they use real data from this computer:
 cargo test real_session -- --ignored --nocapture
 ```
 
+### Linux build image
+
+`tools/linux/Dockerfile` has everything needed to build, test and package the Linux version. It uses Ubuntu 22.04 so the app runs on any system with glibc 2.35 or later. With Docker, this works on Windows too, and build files stay in a volume away from `target`:
+
+```powershell
+docker build -t tomowidget-linux tools/linux
+```
+
+```powershell
+docker run --rm -v "${PWD}:/src" -v tomowidget-target:/target tomowidget-linux bash -c "cargo test --locked && cargo build --release --locked && python3 tools/package.py"
+```
+
+The packages are in `/target/dist` inside the volume.
+
 ### Release
 
 1. Set the version in `Cargo.toml`, `README.md` and this page, update `docs/release-notes.md`, then commit and push.
 2. Push a tag with the same version, for example `v0.1.0`.
 
-GitHub Actions (`.github/workflows/release.yml`) then runs the tests and Clippy, builds the app and publishes the release. `tools/package.py` makes the `.zip` file and collects the license texts of every library in the `.exe`. To make the same package on your computer, run it after a release build:
+GitHub Actions (`.github/workflows/release.yml`) then runs the tests and Clippy and builds the app on Windows and in the Linux image. It publishes the release only when both succeed. `tools/package.py` makes the `.zip` file on Windows, or the `.tar.gz` and `.deb` files on Linux, and collects the license texts of every library in the app. To make the same package on your computer, run it after a release build:
 
 ```powershell
 python tools/package.py
 ```
 
-The result is in `target\dist`. The C runtime is linked into the `.exe` (`.cargo/config.toml`), so it does not need the Visual C++ Redistributable.
+The result is in `target\dist`. On Windows, the C runtime is linked into the `.exe` (`.cargo/config.toml`), so it does not need the Visual C++ Redistributable.
 
 ## Status
 
@@ -188,7 +218,7 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 
 - [ ] **Widgets from outside the app.** The manifest and settings schema are already plain data so they can be loaded from a package, but there is no package format, loader or isolation yet.
 - [ ] **Widget store.** Depends on external widgets.
-- [ ] **Installer, code signing and automatic updates.** The app is a single unsigned `.exe`.
+- [ ] **Installer, code signing and automatic updates.** On Windows the app is a single unsigned `.exe`; on Linux there is a `.deb` but no package repository.
 
 ### Open question
 
@@ -197,14 +227,18 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 ### Not verified yet
 
 - [ ] Music control with the Spotify desktop app.
-- [ ] The sound wave after changing speakers during playback.
+- [ ] The sound wave after changing speakers during playback on Windows.
 - [ ] Lyrics without timestamps in the running app.
 - [ ] The latest lyric scrolling with a real song. It has been checked by automated tests, and an earlier build was recorded with sample lines.
 - [ ] Hover controls with a real mouse. They are covered by automated tests.
 
+- [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.
+- [ ] On Linux: the file picker, alarm sounds, and covers downloaded over HTTPS.
+- [ ] The release workflow since the Linux job was added.
+
 ### Known limitations
 
-- Windows only.
+- Linux: no background blur, no native Wayland, x86-64 only.
 - The sound wave reacts to every app, because it captures the whole output device.
 - Antigravity's log format is undocumented and Claude Code's `get_usage` is experimental. Either can change without notice.
 - Music redraws at about 60 frames a second and uses noticeable CPU while playing: 8% to 26% of one core in short tests with one widget.

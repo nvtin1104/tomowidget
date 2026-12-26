@@ -740,6 +740,7 @@ fn tone_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{self, Font};
     use eframe::egui::{Context, PointerButton, Pos2, RawInput};
 
     #[test]
@@ -761,7 +762,7 @@ mod tests {
             })
             .collect();
         // Font dự phòng không đổi được độ đậm.
-        if theme::has_font("SegUIVar.ttf") {
+        if cfg!(windows) && platform::font(Font::Segoe).is_some() {
             assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
         }
         // Còn chỗ cho chữ "giờ", "phút" nằm cách tâm 22.

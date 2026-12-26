@@ -4,13 +4,13 @@
 use crate::config::{self, Config, WidgetConfig};
 use crate::i18n::{self, Lang};
 use crate::menu::{self, Menu};
-use crate::platform::windows::{self as win, Instance, Monitor, PxRect, Window};
+use crate::platform::{self as win, Instance, Monitor, PxRect, Window};
 use crate::sound::Speaker;
 use crate::tray::{self, Command};
 use crate::widget::{self, Action, Cx, Values, Widget};
 use eframe::egui::{
     Context, Id, Sense, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportCommand,
-    ViewportId, pos2, vec2,
+    ViewportId, X11WindowType, pos2, vec2,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -286,6 +286,11 @@ impl App {
                 let viewport = viewport_id(&id, &source);
                 visible.push(viewport);
                 let placement = self.windows.entry(viewport).or_default().clone();
+                if !cfg!(windows) && lock(&placement).window.is_none() {
+                    let draw = ViewportCommand::RequestPaintWhileHidden;
+                    ctx.send_viewport_cmd_to(viewport, draw);
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
                 let title = format!("{TITLE} · {id} · {source}");
                 let builder = ViewportBuilder::default()
                     .with_title(title.clone())
@@ -295,7 +300,10 @@ impl App {
                     .with_resizable(false)
                     .with_always_on_top()
                     .with_taskbar(false)
-                    .with_active(false);
+                    .with_active(false)
+                    .with_window_type(X11WindowType::Utility)
+                    // Trên X11, cửa sổ hiện ra trước khi đặt cờ sẽ giành mất tiêu điểm.
+                    .with_visible(cfg!(windows));
                 let host = Host {
                     shared: self.shared.clone(),
                     widget: self.shared.instance(&**w, &source),
@@ -331,7 +339,12 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             root(ViewportCommand::CancelClose);
-            root(ViewportCommand::Visible(false));
+            // Không có khay thì ẩn hẳn sẽ mất lối quay lại.
+            root(if win::has_tray() {
+                ViewportCommand::Visible(false)
+            } else {
+                ViewportCommand::Minimized(true)
+            });
         }
         if self.shared.open.swap(false, Relaxed) {
             let window = Window::find(TITLE);
@@ -430,6 +443,20 @@ struct Placement {
     source: String,
 
     drag: Option<((i32, i32), PxRect)>,
+    /// Chỗ đã xin hệ thống lần cuối và lúc bắt đầu xin.
+    asked: Option<(PxRect, Instant)>,
+}
+
+impl Placement {
+    /// Trên X11, trình quản lý cửa sổ có quyền từ chối chỗ được xin; xin mãi thì chỉ tốn CPU.
+    fn refused(&mut self, wanted: PxRect) -> bool {
+        let since = match self.asked {
+            Some((rect, since)) if rect == wanted => since,
+            _ => Instant::now(),
+        };
+        self.asked = Some((wanted, since));
+        !cfg!(windows) && since.elapsed() > Duration::from_secs(1)
+    }
 }
 
 struct Host {
@@ -456,6 +483,9 @@ impl Host {
             if let Some(w) = place.window {
                 w.make_tool_window();
                 w.remove_frame();
+                if !cfg!(windows) {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                }
             }
             // Chưa đúng chỗ, đúng cỡ thì khoan hiện.
             ui.multiply_opacity(0.0);
@@ -598,7 +628,9 @@ impl Host {
         }) {
             self.shared.repaint(&ctx);
         }
-        if wanted != actual {
+        if wanted == actual {
+            place.asked = None;
+        } else if !place.refused(wanted) {
             window.set_rect(wanted);
             ctx.request_repaint();
         }
@@ -873,9 +905,9 @@ mod tests {
             // Không có font thì chữ thành ô vuông.
             let font = eframe::egui::FontId::proportional(13.);
             let installed = match lang {
-                Lang::Zh => crate::theme::has_font("msyh.ttc"),
-                Lang::Ko => crate::theme::has_font("malgun.ttf"),
-                Lang::Ja => crate::theme::has_font("YuGothM.ttc"),
+                Lang::Zh => win::font(win::Font::Zh(false)).is_some(),
+                Lang::Ko => win::font(win::Font::Ko(false)).is_some(),
+                Lang::Ja => win::font(win::Font::Ja(false)).is_some(),
                 _ => true,
             };
             let drawn = ctx.fonts_mut(|f| f.has_glyphs(&font, lang.native_name()));
@@ -928,7 +960,7 @@ mod tests {
         // Xóa mục đang mở thì quay về đồng hồ.
         for (click, expected) in [
             ("Đồng hồ", "Mặt đồng hồ"),
-            ("Cài đặt", "Khởi động cùng Windows"),
+            ("Cài đặt", crate::manager::AUTOSTART),
             ("Báo thức", "Chưa có báo thức"),
             ("Đồng hồ 1", "Mặt đồng hồ"),
             ("Thêm widget", "Chọn loại bạn muốn đặt lên desktop."),
@@ -1147,8 +1179,8 @@ mod tests {
             shapes.collect::<Vec<_>>()
         };
         for (tool, command) in [
-            ("claude", Some("irm https://claude.ai/install.ps1 | iex")),
-            ("antigravity", Some("irm https://antigravity.google/cli/install.ps1 | iex")),
+            ("claude", Some(widget::usage::setup::INSTALL[1])),
+            ("antigravity", Some(widget::usage::setup::INSTALL[2])),
             // Codex không cần CLI, và trong test thì chưa đọc gì nên chưa thể nói là thiếu.
             ("codex", None),
         ] {

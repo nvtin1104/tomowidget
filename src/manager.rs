@@ -2,6 +2,7 @@
 
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
+use crate::platform;
 use crate::theme::{self, ACCENT, BG, CARD, Icon, MUTED, SELECTED, SIDEBAR, TEXT};
 use crate::widget::{Action, Cx, FieldKind, SettingField, Values, Widget, window_settings};
 use crate::widget::{music, usage};
@@ -45,6 +46,12 @@ impl Default for State {
         Self { page: None, deleting: None, autostart, autostart_on, autostart_error: None }
     }
 }
+
+/// Tên công tắc tự khởi động, chưa dịch.
+#[cfg(windows)]
+pub const AUTOSTART: &str = "Khởi động cùng Windows";
+#[cfg(not(windows))]
+pub const AUTOSTART: &str = "Khởi động cùng máy";
 
 struct Entry {
     id: (String, String),
@@ -487,7 +494,7 @@ fn startup(ui: &mut Ui, s: &mut State) {
     if let Some(auto) = &s.autostart {
         let mut on = s.autostart_on;
         let hint = t("Mở TomoWidget ở khay hệ thống khi bật máy.");
-        if switch_row(ui, t("Khởi động cùng Windows"), hint, &mut on) {
+        if switch_row(ui, t(AUTOSTART), hint, &mut on) {
             let done = if on { auto.enable() } else { auto.disable() };
             s.autostart_error = done.err().map(|e| tf("Không đổi được: {}", e));
             s.autostart_on = auto.is_enabled().unwrap_or(false);
@@ -696,10 +703,17 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
     heading(ui, title);
     theme::card().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
+        #[cfg(windows)]
         let about = if blocked {
             t("Làm xong các bước dưới đây thì widget tự hiện. Lệnh chạy trong cửa sổ PowerShell riêng.")
         } else {
             t("Làm xong các bước dưới đây thì app này tự hiện trong widget. Lệnh chạy trong cửa sổ PowerShell riêng.")
+        };
+        #[cfg(not(windows))]
+        let about = if blocked {
+            t("Làm xong các bước dưới đây thì widget tự hiện. Lệnh chạy trong cửa sổ terminal riêng.")
+        } else {
+            t("Làm xong các bước dưới đây thì app này tự hiện trong widget. Lệnh chạy trong cửa sổ terminal riêng.")
         };
         ui.add(egui::Label::new(RichText::new(about).size(12.).color(MUTED)).wrap());
         let mut waiting = false;
@@ -732,7 +746,7 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
                         if theme::primary(ui, t("Chạy"), ACCENT).clicked()
                             && let Err(e) = usage::setup::run(tool, step)
                         {
-                            eprintln!("không mở được PowerShell: {e}");
+                            eprintln!("không mở được cửa sổ lệnh: {e}");
                         }
                         if ui.add(theme::solid_button(t("Sao chép"))).clicked() {
                             ui.ctx().copy_text(step.command.to_owned());
@@ -763,8 +777,8 @@ fn relevant(key: &str, v: &Values) -> bool {
         "resets" | "digits" | "label_color" if v.str("style") == usage::limits::DIALS => false,
         // Windows không cắt được lớp làm mờ theo góc bo lớn hơn.
         "window.blur" => {
-            let round = v.f32("window.radius") > crate::platform::windows::MAX_BLUR_RADIUS;
-            !(round || chosen(v, "shape"))
+            let round = v.f32("window.radius") > platform::MAX_BLUR_RADIUS;
+            platform::CAN_BLUR && !(round || chosen(v, "shape"))
         }
         // Chọn chỉ hiện sóng hoặc chỉ hiện lời thì các công tắc này không còn tác dụng.
         "wave" | "lyrics" | "controls" | "cover" | "times" => v.str("show") == "all",

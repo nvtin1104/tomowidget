@@ -3,18 +3,19 @@
 
 use crate::app::Shared;
 use crate::i18n::t;
-use crate::platform::windows::{self as win, PxRect, Window};
+use crate::platform::{self as win, Presses, PxRect, Window};
 use crate::theme::{self, Icon, TEXT};
 use eframe::egui::{
     self, Align2, Color32, Context, Response, Sense, StrokeKind, Ui, ViewportBuilder, ViewportId,
     vec2,
 };
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 176.;
 const ROW: f32 = 32.;
 const PAD: f32 = 5.;
+const AWAY: Duration = Duration::from_millis(1500);
 const DANGER: Color32 = Color32::from_rgb(0xF0, 0x7A, 0x70);
 
 fn item(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> Response {
@@ -68,14 +69,23 @@ pub struct Menu {
     at: (i32, i32),
     window: Option<Window>,
     confirm: bool,
+    presses: Presses,
+    /// Lúc con trỏ rời khỏi menu.
+    left: Option<Instant>,
 }
 
 impl Menu {
     pub fn open(id: &str, source: &str) -> Option<Self> {
-        // Bỏ các lần nhấn cũ để chúng không đóng menu vừa mở.
-        win::take_press();
         let at = win::cursor()?;
-        Some(Self { id: id.into(), source: source.into(), at, window: None, confirm: false })
+        Some(Self {
+            id: id.into(),
+            source: source.into(),
+            at,
+            window: None,
+            confirm: false,
+            presses: Presses::listen(),
+            left: None,
+        })
     }
 }
 
@@ -93,7 +103,9 @@ pub fn show(shared: &Arc<Shared>, ctx: &Context) {
         .with_resizable(false)
         .with_always_on_top()
         .with_taskbar(false)
-        .with_active(false);
+        .with_active(false)
+        // Trên X11, trình quản lý cửa sổ không được dời hay trang trí menu.
+        .with_override_redirect(true);
     let shared = shared.clone();
     ctx.show_viewport_deferred(ViewportId::from_hash_of(("menu", key)), builder, move |ui, _| {
         window(&shared, ui, &title);
@@ -160,7 +172,13 @@ fn contents(menu: &mut Menu, ui: &mut Ui, title: &str) -> Option<Choice> {
         let inside = menu.window.and_then(Window::rect).zip(win::cursor());
         !inside.is_some_and(|(rect, at)| rect.contains(at))
     };
-    match win::take_press() {
+    // Có nơi không thấy được cú bấm vào app khác, nên con trỏ đi khỏi một lúc cũng là đóng.
+    if win::sees_all_presses() || ui.input(|i| i.pointer.has_pointer()) {
+        menu.left = None;
+    } else if menu.left.get_or_insert_with(Instant::now).elapsed() > AWAY {
+        return Some(Choice::Dismiss);
+    }
+    match menu.presses.take() {
         Some(win::Press::Escape) => Some(Choice::Dismiss),
         Some(win::Press::Mouse) if !first && outside() => Some(Choice::Dismiss),
         _ => choice,

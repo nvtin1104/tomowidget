@@ -1,4 +1,4 @@
-//! Bài đang phát trên Windows: đọc và điều khiển qua bảng media của hệ thống.
+//! Bài đang phát trên máy: đọc và điều khiển qua bảng media của hệ thống.
 //!
 //! Một luồng riêng lo việc này cho cả app, vì lời gọi tới app khác có thể treo.
 
@@ -6,14 +6,16 @@ use eframe::egui::{Color32, ColorImage, ecolor::Hsva};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
-use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession as Session,
-    GlobalSystemMediaTransportControlsSessionManager as Manager,
-    GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
-    GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
-};
-use windows::Storage::Streams::DataReader;
-use windows::core::Error;
+
+#[cfg(target_os = "linux")]
+mod mpris;
+#[cfg(windows)]
+pub(super) mod windows;
+
+#[cfg(target_os = "linux")]
+use self::mpris::{Memory, open};
+#[cfg(windows)]
+use self::windows::{Memory, open};
 
 const EVERY: Duration = Duration::from_millis(400);
 /// Không widget nào hỏi tới trong chừng này thì thôi đọc.
@@ -22,29 +24,6 @@ const IDLE: Duration = Duration::from_secs(5);
 const COVER_WAIT: Duration = Duration::from_secs(6);
 const MAX_COVER: u64 = 16 << 20;
 const COVER_SIDE: u32 = 256;
-
-/// Đợi một thao tác bất đồng bộ của WinRT, quá hạn thì hủy.
-macro_rules! wait {
-    ($operation:expr, $limit:expr) => {{
-        let operation = $operation?;
-        let start = std::time::Instant::now();
-        loop {
-            // 0 là đang chạy; xong hay lỗi thì `GetResults` nói rõ.
-            if operation.Status()?.0 != 0 {
-                break operation.GetResults();
-            }
-            if start.elapsed() > $limit {
-                let _ = operation.Cancel();
-                // ERROR_TIMEOUT
-                break Err(windows::core::Error::from_hresult(windows::core::HRESULT(
-                    0x8007_05B4_u32 as i32,
-                )));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(4));
-        }
-    }};
-}
-pub(super) use wait;
 
 const LIMIT: Duration = Duration::from_secs(3);
 
@@ -194,42 +173,8 @@ fn work(commands: &Receiver<Command>) {
     }
 }
 
-fn open() -> Result<Manager, Error> {
-    wait!(Manager::RequestAsync(), LIMIT)
-}
-
-fn is_playing(session: &Session) -> bool {
-    session
-        .GetPlaybackInfo()
-        .and_then(|i| i.PlaybackStatus())
-        .is_ok_and(|s| s == PlaybackStatus::Playing)
-}
-
-/// Phiên hệ thống đang chọn, trừ khi nó im còn phiên khác đang phát.
-fn pick(manager: &Manager) -> Option<Session> {
-    let current = manager.GetCurrentSession().ok();
-    if current.as_ref().is_some_and(is_playing) {
-        return current;
-    }
-    let all = manager.GetSessions().ok()?;
-    let count = all.Size().unwrap_or(0);
-    (0..count).filter_map(|i| all.GetAt(i).ok()).find(is_playing).or(current)
-}
-
 /// Mốc thời gian app gửi: (vị trí, giờ ghi), theo giây.
 type Mark = (f64, Option<SystemTime>);
-
-/// Những gì cần nhớ giữa các lượt đọc.
-#[derive(Default)]
-struct Memory {
-    session: Option<Session>,
-    track: Track,
-    cover: Option<Arc<Cover>>,
-    /// Lúc bài này xuất hiện.
-    since: Option<Instant>,
-    cover_bytes: Vec<u8>,
-    clock: Clock,
-}
 
 /// Suy ra vị trí hiện tại, vì nhiều app chỉ báo vị trí vài giây hoặc vài phút một lần.
 #[derive(Default)]
@@ -271,7 +216,7 @@ impl Clock {
         if !playing {
             return mark.0;
         }
-        // App không ghi giờ thì Windows trả về năm 1601.
+        // App không ghi giờ thì Windows trả về năm 1601, còn MPRIS không có giờ.
         let written = mark
             .1
             .and_then(|at| wall.duration_since(at).ok())
@@ -285,94 +230,32 @@ impl Clock {
     }
 }
 
-impl Memory {
-    fn run(&mut self, command: Command) -> Result<(), Error> {
-        let Some(session) = &self.session else { return Ok(()) };
-        let done = match command {
-            Command::Play => wait!(session.TryPlayAsync(), LIMIT),
-            Command::Pause => wait!(session.TryPauseAsync(), LIMIT),
-            Command::Next => wait!(session.TrySkipNextAsync(), LIMIT),
-            Command::Back => wait!(session.TrySkipPreviousAsync(), LIMIT),
-            Command::Seek(to) => {
-                let start = seconds(session.GetTimelineProperties()?.StartTime()?);
-                let ticks = ((start + to) * 1e7) as i64;
-                let done = wait!(session.TryChangePlaybackPositionAsync(ticks), LIMIT);
-                if matches!(done, Ok(true)) {
-                    self.clock.sought = Some((to, Instant::now()));
-                }
-                done
-            }
-        }?;
-        if !done {
-            eprintln!("trình phát từ chối {command:?}");
-        }
-        Ok(())
-    }
+/// Bài đang đọc và ảnh bìa của nó.
+#[derive(Default)]
+struct Current {
+    track: Track,
+    cover: Option<Arc<Cover>>,
+    /// Lúc bài này xuất hiện.
+    since: Option<Instant>,
+    cover_bytes: Vec<u8>,
+}
 
-    fn read(&mut self, manager: &Manager) -> Result<Option<Playing>, Error> {
-        self.session = pick(manager);
-        let Some(session) = self.session.clone() else {
-            *self = Self::default();
-            return Ok(None);
-        };
-        let properties = wait!(session.TryGetMediaPropertiesAsync(), LIMIT)?;
-        let text = |s: Result<windows::core::HSTRING, Error>| {
-            s.map(|s| s.to_string_lossy().trim().to_owned()).unwrap_or_default()
-        };
-        let mut artist = text(properties.Artist());
-        if artist.is_empty() {
-            artist = text(properties.AlbumArtist());
+impl Current {
+    /// Trả về `true` nếu là bài mới.
+    fn set(&mut self, track: &Track) -> bool {
+        let new = *track != self.track || self.since.is_none();
+        if new {
+            *self = Self { track: track.clone(), since: Some(Instant::now()), ..Self::default() };
         }
-        let track =
-            Track { title: text(properties.Title()), artist, album: text(properties.AlbumTitle()) };
-        if track.title.is_empty() && track.artist.is_empty() {
-            return Ok(None);
-        }
-        if track != self.track || self.since.is_none() {
-            self.track = track.clone();
-            self.since = Some(Instant::now());
-            self.cover = None;
-            self.cover_bytes.clear();
-        }
-        if self.since.is_some_and(|at| at.elapsed() < COVER_WAIT) {
-            self.read_cover(&properties);
-        }
-
-        let info = session.GetPlaybackInfo()?;
-        let playing = info.PlaybackStatus()? == PlaybackStatus::Playing;
-        let rate = info.PlaybackRate().and_then(|r| r.Value()).unwrap_or(1.);
-        let rate = if rate > 0. { rate } else { 1. };
-        let controls = info.Controls()?;
-        let timeline = session.GetTimelineProperties()?;
-        let start = timeline.StartTime().map_or(0., seconds);
-        let length = timeline.EndTime().map_or(0., seconds) - start;
-        let length = (length > 0.5).then_some(length);
-        let mark = (
-            timeline.Position().map_or(0., seconds) - start,
-            timeline.LastUpdatedTime().ok().and_then(|t| SystemTime::try_from(t).ok()),
-        );
-        let read = Instant::now();
-        let at = self.clock.position(mark, playing, rate, read, SystemTime::now());
-        let on = |flag: Result<bool, Error>| flag.unwrap_or(false);
-        Ok(Some(Playing {
-            track,
-            cover: self.cover.clone(),
-            playing,
-            can_toggle: on(controls.IsPlayPauseToggleEnabled())
-                || on(if playing { controls.IsPauseEnabled() } else { controls.IsPlayEnabled() }),
-            can_next: on(controls.IsNextEnabled()),
-            can_back: on(controls.IsPreviousEnabled()),
-            can_seek: length.is_some() && on(controls.IsPlaybackPositionEnabled()),
-            length,
-            rate,
-            at: at.clamp(0., length.unwrap_or(f64::MAX)),
-            read,
-        }))
+        new
     }
 
     /// Đọc lại ảnh trong vài giây đầu: có app gửi ảnh của bài trước rồi mới thay.
-    fn read_cover(&mut self, properties: &Properties) {
-        let Ok(bytes) = cover_bytes(properties) else { return };
+    fn wants_cover(&self) -> bool {
+        self.since.is_some_and(|at| at.elapsed() < COVER_WAIT)
+    }
+
+    fn set_cover(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() || bytes == self.cover_bytes {
             return;
         }
@@ -382,19 +265,6 @@ impl Memory {
         });
         self.cover_bytes = bytes;
     }
-}
-
-fn cover_bytes(properties: &Properties) -> Result<Vec<u8>, Error> {
-    let stream = wait!(properties.Thumbnail()?.OpenReadAsync(), LIMIT)?;
-    let size = stream.Size()?;
-    if size > MAX_COVER {
-        return Ok(Vec::new());
-    }
-    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-    let got = wait!(reader.LoadAsync(size as u32), LIMIT)?;
-    let mut bytes = vec![0; got as usize];
-    reader.ReadBytes(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// Cắt phần vuông ở giữa rồi thu nhỏ.
@@ -436,10 +306,6 @@ fn main_color(image: &ColorImage) -> Color32 {
     }
     let [r, g, b] = [r, g, b].map(|sum| (sum / weight).round() as u8);
     Color32::from_rgb(r, g, b)
-}
-
-fn seconds(span: impl TryInto<Duration>) -> f64 {
-    span.try_into().map_or(0., |d| d.as_secs_f64())
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TomoWidget
+Comment=Clocks, countdowns, music and AI usage on your desktop
+Comment[vi]=Đồng hồ, đếm ngược, nhạc và mức dùng AI trên màn hình
+Exec=tomowidget
+Icon=tomowidget
+Terminal=false
+Categories=Utility;Clock;
+Keywords=widget;clock;alarm;timer;music;lyrics;
+StartupWMClass=tomowidget

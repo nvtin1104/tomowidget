@@ -1,17 +1,12 @@
 //! Lời bài hát từ LRCLIB (<https://lrclib.net>). Chỉ gửi tên bài, ca sĩ, album và thời lượng.
 //! Lời giữ trong bộ nhớ, không ghi ra đĩa.
 
-use super::session::{Track, wait};
+use super::session::Track;
+use super::web::Client;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
-use windows::Foundation::Uri;
-use windows::Web::Http::Filters::{
-    HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior,
-};
-use windows::Web::Http::HttpClient;
-use windows::core::{Error, HSTRING};
 
 const HOST: &str = "https://lrclib.net";
 const LIMIT: Duration = Duration::from_secs(15);
@@ -95,7 +90,8 @@ fn work() {
         std::thread::sleep(Duration::from_millis(250));
         let Some(key) = next(&slot()) else { continue };
         if client.is_none() {
-            client = connect().inspect_err(|e| eprintln!("không tạo được kết nối: {e}")).ok();
+            client =
+                Client::new(LIMIT).inspect_err(|e| eprintln!("không tạo được kết nối: {e}")).ok();
         }
         let mut pause = Duration::ZERO;
         let found = match &client {
@@ -126,42 +122,16 @@ fn work() {
 
 // ---------------------------------------------------------------- mạng
 
-fn connect() -> Result<HttpClient, Error> {
-    let filter = HttpBaseProtocolFilter::new()?;
-    filter.SetAllowUI(false)?;
-    filter.CacheControl()?.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
-    filter.CacheControl()?.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
-    let client = HttpClient::Create(&filter)?;
-    // LRCLIB yêu cầu ứng dụng tự xưng tên.
-    let agent = concat!("TomoWidget/", env!("CARGO_PKG_VERSION"));
-    client
-        .DefaultRequestHeaders()?
-        .TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from(agent))?;
-    Ok(client)
-}
-
 /// `Ok(None)` nếu không có. Lỗi là thời gian máy chủ bảo phải đợi, 0 nếu không nói.
-fn fetch(client: &HttpClient, path: &str) -> Result<Option<Value>, Duration> {
-    let ask = || -> Result<_, Error> {
-        let uri = Uri::CreateUri(&HSTRING::from(format!("{HOST}{path}")))?;
-        let response = wait!(client.GetAsync(&uri), LIMIT)?;
-        let code = response.StatusCode()?.0;
-        let after = response
-            .Headers()?
-            .Lookup(&HSTRING::from("Retry-After"))
-            .ok()
-            .and_then(|s| s.to_string_lossy().trim().parse().ok());
-        let body = wait!(response.Content()?.ReadAsStringAsync(), LIMIT)?;
-        Ok((code, after, body.to_string_lossy()))
-    };
-    let (code, after, body) = ask().map_err(|e| {
+fn fetch(client: &Client, path: &str) -> Result<Option<Value>, Duration> {
+    let (code, after, body) = client.get(&format!("{HOST}{path}")).map_err(|e| {
         eprintln!("không hỏi được LRCLIB: {e}");
         Duration::ZERO
     })?;
     match code {
         200 => serde_json::from_str(&body).map(Some).map_err(|_| Duration::ZERO),
         404 => Ok(None),
-        429 => Err(Duration::from_secs(after.unwrap_or(30_u64).min(600))),
+        429 => Err(Duration::from_secs(after.unwrap_or(30).min(600))),
         _ => {
             eprintln!("LRCLIB trả về {code}");
             Err(Duration::ZERO)
@@ -464,7 +434,7 @@ mod tests {
     #[test]
     #[ignore = "gọi LRCLIB thật"]
     fn real_lookup() {
-        let client = connect().unwrap();
+        let client = Client::new(LIMIT).unwrap();
         for (title, artist, length) in [
             ("Never Gonna Give You Up", "Rick Astley", Some(213.)),
             ("Rick Astley - Never Gonna Give You Up (Official Video)", "Rick Astley", None),

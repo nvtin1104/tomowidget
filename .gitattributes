@@ -1,0 +1,2 @@
+# Hai tệp này được dùng trên Linux, kể cả khi đóng gói từ Windows qua Docker.
+/tools/linux/* text eol=lf

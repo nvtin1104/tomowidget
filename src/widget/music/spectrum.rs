@@ -53,36 +53,85 @@ pub fn bands(count: usize) -> Vec<f32> {
 }
 
 fn work() {
-    let mut stream: Option<cpal::Stream> = None;
+    let mut tap: Option<Tap> = None;
     let broken = Arc::new(AtomicBool::new(false));
     let mut tried: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(200));
         let wanted = ring().wanted.is_some_and(|at| at.elapsed() < IDLE);
-        if !wanted || broken.swap(false, Relaxed) {
-            stream = None;
+        let due = tried.is_none_or(|at| at.elapsed() > RETRY);
+        if !wanted || broken.swap(false, Relaxed) || (due && tap.as_ref().is_some_and(Tap::moved)) {
+            tap = None;
         }
-        if wanted && stream.is_none() && tried.is_none_or(|at| at.elapsed() > RETRY) {
+        if wanted && due {
             tried = Some(Instant::now());
-            stream = open(&broken).inspect_err(|e| eprintln!("không thu được âm loa: {e}")).ok();
+        }
+        if wanted && due && tap.is_none() {
+            tap = open(&broken).inspect_err(|e| eprintln!("không thu được âm loa: {e}")).ok();
         }
     }
 }
 
+/// Luồng đang thu âm của loa.
+struct Tap {
+    _stream: cpal::Stream,
+    /// Máy chủ âm thanh và loa đang thu, để biết khi người dùng đổi loa.
+    #[cfg(target_os = "linux")]
+    speaker: (cpal::Host, cpal::DeviceId),
+}
+
+impl Tap {
+    #[cfg(windows)]
+    fn moved(&self) -> bool {
+        false
+    }
+
+    #[cfg(target_os = "linux")]
+    fn moved(&self) -> bool {
+        let (host, id) = &self.speaker;
+        host.default_output_device().and_then(|d| d.id().ok()).is_some_and(|now| now != *id)
+    }
+}
+
 /// Mở loa mặc định như một nguồn thu; cpal tự bật chế độ loopback của WASAPI.
-fn open(broken: &Arc<AtomicBool>) -> Result<cpal::Stream, cpal::Error> {
+#[cfg(windows)]
+fn open(broken: &Arc<AtomicBool>) -> Result<Tap, cpal::Error> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or_else(|| cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable))?;
     let config = device.default_output_config()?;
     let format = config.sample_format();
-    let config = config.config();
+    Ok(Tap { _stream: start(&device, config.config(), format, broken)? })
+}
+
+/// Thu từ nguồn ".monitor" mà PulseAudio và PipeWire tạo cho mỗi loa. Không có thì báo lỗi chứ
+/// không lấy nguồn khác, vì đó có thể là micro.
+#[cfg(target_os = "linux")]
+fn open(broken: &Arc<AtomicBool>) -> Result<Tap, cpal::Error> {
+    let missing = || cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable);
+    let host = cpal::default_host();
+    let id = host.default_output_device().ok_or_else(missing)?.id()?;
+    let name = format!("{}.monitor", id.id());
+    let device =
+        host.devices()?.find(|d| d.id().is_ok_and(|id| id.id() == name)).ok_or_else(missing)?;
+    let config = device.default_input_config()?.config();
+    // Máy chủ tự đổi định dạng.
+    let stream = start(&device, config, SampleFormat::F32, broken)?;
+    Ok(Tap { _stream: stream, speaker: (host, id) })
+}
+
+fn start(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    format: SampleFormat,
+    broken: &Arc<AtomicBool>,
+) -> Result<cpal::Stream, cpal::Error> {
     ring().rate = config.sample_rate as f32;
     let broken = broken.clone();
     let stream = match format {
-        SampleFormat::F32 => listen::<f32>(&device, config, broken),
-        SampleFormat::I16 => listen::<i16>(&device, config, broken),
-        SampleFormat::I32 => listen::<i32>(&device, config, broken),
+        SampleFormat::F32 => listen::<f32>(device, config, broken),
+        SampleFormat::I16 => listen::<i16>(device, config, broken),
+        SampleFormat::I32 => listen::<i32>(device, config, broken),
         _ => Err(cpal::Error::new(cpal::ErrorKind::UnsupportedConfig)),
     }?;
     stream.play()?;
@@ -205,7 +254,7 @@ mod tests {
     #[ignore = "thu âm thật của loa"]
     fn real_sound() {
         let broken = Arc::new(AtomicBool::new(false));
-        let _stream = open(&broken).unwrap();
+        let _tap = open(&broken).unwrap();
         for _ in 0..5 {
             std::thread::sleep(Duration::from_millis(400));
             println!("{:.2?} broken={}", bands(12), broken.load(Relaxed));

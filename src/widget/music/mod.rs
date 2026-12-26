@@ -4,6 +4,7 @@ mod lyrics;
 mod session;
 mod spectrum;
 mod wave;
+mod web;
 
 use super::clock::settings::{color, slider, toggle};
 use super::{Cx, FieldKind, Manifest, SettingField, SettingGroup, Template, Tick, Values, Widget};
@@ -557,7 +558,9 @@ impl Scene {
             let r = ui.interact(area, id, Sense::click_and_drag()).on_hover_cursor(theme::HAND);
             // Bài đổi giữa lúc kéo thì bỏ, không tua nhầm bài mới.
             let started = id.with("track");
-            if r.drag_started() || r.is_pointer_button_down_on() && !r.dragged() {
+            // Chạm nhẹ thì nhấn và thả nằm gọn trong một khung hình.
+            let tapped = r.clicked() && ui.input(|i| i.pointer.any_pressed());
+            if r.drag_started() || tapped || r.is_pointer_button_down_on() && !r.dragged() {
                 ui.data_mut(|d| d.insert_temp(started, now.track.clone()));
             }
             let same = ui.data(|d| d.get_temp::<Track>(started)).is_some_and(|t| t == now.track);
@@ -1110,6 +1113,8 @@ mod tests {
         let mut layout = Layout::new(&values(&[]), Pos2::ZERO, true);
         let mut now = session::tests::playing(12., Some(100.));
         let act = |layout: &Layout, now: &Playing, from: Pos2, to: Pos2| {
+            // Giữ nguyên chỗ là chạm nhẹ: nhấn và thả trong cùng một khung hình.
+            let tap = from == to;
             let button = |pos, pressed| Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -1117,13 +1122,16 @@ mod tests {
                 modifiers: Default::default(),
             };
             let mut dragging = None;
-            for events in [
-                vec![],
-                vec![Event::PointerMoved(from)],
-                vec![button(from, true)],
-                vec![Event::PointerMoved(to)],
-                vec![button(to, false)],
-            ] {
+            let steps = if tap {
+                vec![vec![button(from, true), button(to, false)]]
+            } else {
+                vec![
+                    vec![button(from, true)],
+                    vec![Event::PointerMoved(to)],
+                    vec![button(to, false)],
+                ]
+            };
+            for events in [vec![], vec![Event::PointerMoved(from)]].into_iter().chain(steps) {
                 let input = eframe::egui::RawInput { events, ..Default::default() };
                 let mut frame = ctx.run_ui(input, |ui| {
                     let mut scene = Scene { now: Some(Arc::new(now.clone())), ..Scene::default() };
@@ -1150,6 +1158,7 @@ mod tests {
             _ => panic!("{sent:?}"),
         };
         assert_eq!(seek(act(&layout, &now, at(0.25), at(0.25))).0, 25.);
+        assert_eq!(seek(act(&layout, &now, at(0.25), at(0.251))).0, 25.);
         // Kéo ra ngoài khung vẫn dừng ở cuối bài, và chỉ tua một lần khi thả.
         assert_eq!(seek(act(&layout, &now, at(0.25), at(0.75))), (75., true));
         assert_eq!(seek(act(&layout, &now, at(0.5), at(3.))).0, 100.);
