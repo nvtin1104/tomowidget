@@ -227,7 +227,10 @@ pub fn snapshot(tool: Tool) -> Arc<Snapshot> {
 pub fn watch(tool: Tool) -> (Arc<Snapshot>, u64) {
     static START: Once = Once::new();
     START.call_once(|| {
-        std::thread::spawn(work);
+        // Kết quả test không được tùy vào dữ liệu có trên máy.
+        if !cfg!(test) {
+            std::thread::spawn(work);
+        }
     });
     let mut slot = slot(tool);
     slot.wanted = Some(Instant::now());
