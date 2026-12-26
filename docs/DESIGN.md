@@ -167,6 +167,19 @@ Five tests are ignored by default because they use real data from this computer:
 cargo test real_session -- --ignored --nocapture
 ```
 
+### Release
+
+1. Set the version in `Cargo.toml`, `README.md` and this page, update `docs/release-notes.md`, then commit and push.
+2. Push a tag with the same version, for example `v0.1.0`.
+
+GitHub Actions (`.github/workflows/release.yml`) then runs the tests and Clippy, builds the app and publishes the release. `tools/package.py` makes the `.zip` file and collects the license texts of every library in the `.exe`. To make the same package on your computer, run it after a release build:
+
+```powershell
+python tools/package.py
+```
+
+The result is in `target\dist`. The C runtime is linked into the `.exe` (`.cargo/config.toml`), so it does not need the Visual C++ Redistributable.
+
 ## Status
 
 All six widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.1.0.
@@ -176,13 +189,10 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - [ ] **Widgets from outside the app.** The manifest and settings schema are already plain data so they can be loaded from a package, but there is no package format, loader or isolation yet.
 - [ ] **Widget store.** Depends on external widgets.
 - [ ] **Installer, code signing and automatic updates.** The app is a single unsigned `.exe`.
-- [ ] **Automated builds and releases.** Tests and release builds are run by hand.
 
-### Needed before a public release
+### Open question
 
 - [ ] **Logo permission.** No permission has been requested from Anthropic, OpenAI or Google. See [the logo notes](../assets/logos/README.md), currently in Vietnamese.
-- [ ] **Third-party notices.** The `.exe` must ship with the license texts of its libraries and fonts. This includes the audio decoder Symphonia, which is under MPL-2.0 and also requires saying where its source is available.
-- [ ] **Terms for users.** The [license](../LICENSE) reserves all rights and does not yet say how people may use a downloaded copy.
 
 ### Not verified yet
 

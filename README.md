@@ -27,19 +27,24 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 
 ## Get started
 
-There is no prebuilt download yet. To build TomoWidget, install [Rust](https://rustup.rs), then run:
+1. Download the `.zip` file from the [latest release](https://github.com/nvtin1104/tomowidget/releases/latest) and extract it to a folder you will keep. There is no installer. TomoWidget needs 64-bit Windows.
+2. Open `TomoWidget.exe`. The app is not code-signed, so Windows may show a SmartScreen warning the first time. It starts in Vietnamese; to switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
+3. Click **Add widget** and choose one.
+4. Drag the widget where you want it. Click its gear to customize it.
+
+Closing the manager window sends it to the system tray and your widgets keep running. To exit, right-click the tray icon and choose **Quit**. Turn on **Start with Windows** in **Settings** to open TomoWidget in the tray when you sign in.
+
+To update, quit TomoWidget and replace the files in that folder. Your settings are kept.
+
+### Build from source
+
+Install [Rust](https://rustup.rs), then run:
 
 ```powershell
 cargo build --release
 ```
 
 The app is created at `target\release\tomowidget.exe`.
-
-1. Open the app. It starts in Vietnamese; to switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
-2. Click **Add widget** and choose one.
-3. Drag the widget where you want it. Click its gear to customize it.
-
-Closing the manager window sends it to the system tray and your widgets keep running. To exit, right-click the tray icon and choose **Quit**. Turn on **Start with Windows** in **Settings** to open TomoWidget in the tray when you sign in.
 
 ## Before you use it
 
@@ -66,6 +71,6 @@ TomoWidget has no account and no telemetry.
 
 ## License
 
-Copyright © 2026 nvtin1104. All rights reserved. The source code is available to view, but you may not copy, modify or distribute it without written permission. See [LICENSE](LICENSE).
+Copyright © 2026 nvtin1104. All rights reserved. You may use the official releases free of charge for personal, non-commercial purposes. The source code is available to view, but you may not copy, modify or distribute TomoWidget without written permission. See [LICENSE](LICENSE).
 
-Third-party libraries and fonts keep their own licenses. The Claude Code, Codex and Antigravity logos are trademarks of Anthropic, OpenAI and Google. TomoWidget is not affiliated with or endorsed by them.
+Third-party libraries and fonts keep their own licenses, which are included in each release. The Claude Code, Codex and Antigravity logos are trademarks of Anthropic, OpenAI and Google. TomoWidget is not affiliated with or endorsed by them.

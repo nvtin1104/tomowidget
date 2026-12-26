@@ -4,16 +4,25 @@ TomoWidget, including its source code, documentation, logo and compiled
 binaries (the "Software"), is proprietary. The source code is published for
 viewing only.
 
-Without prior written permission from the copyright holder, you may not copy,
-modify, merge, publish, distribute, sublicense or sell the Software or any part
-of it, or create derivative works from it. No license is granted by implication
-or otherwise. This does not limit rights you have under applicable law or under
-the GitHub Terms of Service for content hosted in a public repository.
+Personal use of official releases. You may download, install and run unmodified
+copies of the compiled releases published by the copyright holder at
+https://github.com/nvtin1104/tomowidget/releases, free of charge, for your own
+personal, non-commercial use. You may make the copies needed for that use,
+including backups. This permission ends if you break these terms.
+
+For anything else, you need prior written permission from the copyright holder.
+Without it, you may not copy, modify, merge, publish, distribute, sublicense or
+sell the Software or any part of it, or create derivative works from it. No
+other license is granted, by implication or otherwise. This does not limit
+rights you have under applicable law or under the GitHub Terms of Service for
+content hosted in a public repository.
 
 Third-party material is not covered by this notice and stays under its own
-terms:
+terms. Nothing here limits the rights those terms give you:
 
 - Rust crates and fonts listed as dependencies in Cargo.toml and Cargo.lock.
+  Each release includes their license texts in THIRD-PARTY-NOTICES.txt and
+  RUST-STANDARD-LIBRARY.html.
 - The product logos in assets/logos, which are trademarks of Anthropic, OpenAI
   and Google. See assets/logos/README.md.
 

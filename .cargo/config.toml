@@ -1,0 +1,3 @@
+# Gắn sẵn thư viện C vào .exe để máy chưa cài Visual C++ Runtime vẫn chạy được.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
