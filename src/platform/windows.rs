@@ -20,8 +20,9 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
     MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCCALCSIZE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_SYSMENU,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PCWSTR, s, w};
 
@@ -143,6 +144,10 @@ pub const MAX_BLUR_RADIUS: f32 = 8.;
 
 /// Vùng nội dung phủ kín cửa sổ. winit chừa một hàng pixel ở mép trên để hệ thống vẽ bóng, và
 /// egui không cho tắt; hàng đó hiện thành vạch đen trên cửa sổ trong suốt.
+///
+/// Khung của DWM đã tắt nên mỗi khi cửa sổ đổi tiêu điểm, như lúc mở hay đóng cài đặt, Windows tự
+/// vẽ thanh tiêu đề kiểu cũ đè lên widget thành một nháy. Chặn ở đây và bỏ kiểu khung ở
+/// [`Window::make_tool_window`]; thiếu một trong hai thì vẫn nháy.
 unsafe extern "system" fn whole_client(
     hwnd: HWND,
     message: u32,
@@ -154,7 +159,9 @@ unsafe extern "system" fn whole_client(
     if message == WM_NCCALCSIZE && wparam.0 != 0 {
         return LRESULT(0);
     }
-    // SAFETY: chuyển nguyên tham số Windows đưa vào.
+    // winit vẫn cần thông điệp này để biết tiêu điểm; lparam -1 báo Windows đừng vẽ lại khung.
+    let lparam = if message == WM_NCACTIVATE { LPARAM(-1) } else { lparam };
+    // SAFETY: các tham số khác giữ nguyên như Windows đưa vào.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
@@ -199,6 +206,7 @@ impl Window {
     }
 
     /// Không hiện trong Alt+Tab, và không để DWM vẽ nút đóng dưới lớp nền trong suốt.
+    /// winit luôn giữ kiểu có thanh tiêu đề và viền nên phải tự bỏ, xem [`whole_client`].
     pub fn make_tool_window(self) {
         // SAFETY: HWND cũ chỉ làm hàm trả lỗi.
         unsafe {
@@ -209,7 +217,8 @@ impl Window {
                 style | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize,
             );
             let style = GetWindowLongPtrW(self.hwnd(), GWL_STYLE);
-            SetWindowLongPtrW(self.hwnd(), GWL_STYLE, style & !(WS_SYSMENU.0 as isize));
+            let frame = (WS_SYSMENU.0 | WS_CAPTION.0 | WS_THICKFRAME.0) as isize;
+            SetWindowLongPtrW(self.hwnd(), GWL_STYLE, style & !frame | WS_POPUP.0 as isize);
         }
     }
 
@@ -407,7 +416,7 @@ mod tests {
     #[test]
     fn floating_window_does_not_activate_on_click() {
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE,
         };
         // SAFETY: cửa sổ thử nghiệm ẩn chỉ tồn tại trên luồng tạo nó.
         unsafe {
@@ -415,7 +424,7 @@ mod tests {
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
                 w!("TomoWidget test"),
-                WS_POPUP,
+                WS_CAPTION | WS_THICKFRAME,
                 0,
                 0,
                 40,
@@ -430,9 +439,11 @@ mod tests {
             window.make_tool_window();
             window.set_rect(PxRect { x: 2, y: 2, w: 50, h: 50 });
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let frame = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
             DestroyWindow(hwnd).unwrap();
             assert_ne!(style & WS_EX_NOACTIVATE.0, 0);
             assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
+            assert_eq!(frame & (WS_CAPTION.0 | WS_THICKFRAME.0), 0, "còn khung thì còn nháy");
         }
     }
     #[test]
