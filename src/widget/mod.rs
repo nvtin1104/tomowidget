@@ -15,6 +15,7 @@ use eframe::egui::{Color32, Context, FontId, Galley, Painter, Pos2, Rect, Stroke
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -301,6 +302,8 @@ pub enum Action {
     StateChanged,
     /// Đổi giá trị cài đặt dùng chung cho mọi mục cùng loại.
     SetShared(&'static str, Value),
+    /// Cho người dùng kéo các file này sang app khác. Hàm kèm theo chạy khi kéo xong.
+    DragFiles(Arc<[PathBuf]>, fn()),
 }
 
 pub struct Cx<'a> {

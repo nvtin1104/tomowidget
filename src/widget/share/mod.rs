@@ -36,6 +36,11 @@ const GATHER: Duration = Duration::from_millis(120);
 /// Lời báo vừa gửi hay nhận xong hiện trong chừng này.
 const NEWS: Duration = Duration::from_secs(8);
 
+/// Người dùng đang kéo file ở hàng dưới đi.
+static LIFTED: AtomicBool = AtomicBool::new(false);
+/// Lần kéo gần nhất đã kết thúc lúc nào.
+static LANDED: Mutex<Option<Instant>> = Mutex::new(None);
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -167,7 +172,8 @@ impl Play {
         let v = cx.values;
         let live = !cx.preview;
         let carrying = live && ui.input(|i| !i.raw.hovered_files.is_empty());
-        let dropped = if live { dropped(ui) } else { vec![] };
+        let mut dropped = if live { dropped(ui) } else { vec![] };
+        let ours = live && lifted();
         // Khi kéo file từ app khác, hệ thống không báo con trỏ đang ở đâu nên phải tự hỏi.
         let at = if carrying || !dropped.is_empty() {
             cx.pointer
@@ -179,13 +185,25 @@ impl Play {
             let cross = self.stage.planet(*id).map(|p| cross_of(l, p.at()).expand(2. * l.s));
             !carrying && at.zip(cross).is_some_and(|(at, cross)| cross.contains(at))
         });
-        self.aim = pointer.and_then(|at| kept.or_else(|| self.stage.aim(at, carrying)));
+        let full = carrying || !dropped.is_empty();
+        self.aim = pointer.and_then(|at| kept.or_else(|| self.stage.aim(at, full)));
+        if LIFTED.load(Relaxed) && live {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if ours {
+            // File của chính widget chỉ để gửi tiếp cho một máy. Thả chỗ khác là đổi ý.
+            if self.aim.is_none() {
+                dropped.clear();
+            }
+        }
         if live {
             self.take(dropped, pointer, cx, view);
         }
 
         let core = pointer.is_some_and(|at| at.length() < stage::CORE) && self.aim.is_none();
-        let cue = Cue { pointer, carrying, aim: self.aim, core, tray: l.tray.is_some() };
+        let opens = carrying && !ours;
+        let tray = l.tray.is_some();
+        let cue = Cue { pointer, carrying, opens, aim: self.aim, core, tray };
         let now = Instant::now();
         let dt = self.last.replace(now).map_or(0., |at| now.duration_since(at).as_secs_f32());
         let moving = if v.bool(settings::ANIMATE) {
@@ -206,7 +224,7 @@ impl Play {
         pen.orbit(&self.stage);
         let (line, press) = match self.hover.hint.filter(|_| !carrying) {
             Some(hint) => (Line { text: hint.into(), strong: true, link: false }, None),
-            None => self.line(view, carrying),
+            None => self.line(view, carrying, ours),
         };
         let line_rect = pen.line(&self.stage, &line, self.hover);
         pen.tray(&mut self.stage, self.hover);
@@ -225,7 +243,7 @@ impl Play {
                         press();
                     }
                 }
-                self.slots(ui, l, &pen, &mut hover);
+                self.slots(ui, cx, l, &pen, &mut hover);
             }
             pen.bubble(&self.stage, self.hover);
             // Lời hỏi trượt lên xong mới bấm được, kẻo đang bấm chỗ khác lại trúng "Cho phép".
@@ -278,7 +296,7 @@ impl Play {
     }
 
     /// Dòng chữ dưới quỹ đạo, và việc cần làm khi bấm vào nó.
-    fn line(&self, view: &View, carrying: bool) -> (Line, Option<Box<dyn FnOnce()>>) {
+    fn line(&self, view: &View, carrying: bool, ours: bool) -> (Line, Option<Box<dyn FnOnce()>>) {
         let plain = |text: String| (Line { text, ..Line::default() }, None);
         let strong = |text: String| (Line { text, strong: true, link: false }, None);
         let peer = |id: Id| view.peers.iter().find(|p| p.id == id);
@@ -294,6 +312,12 @@ impl Play {
         }
         if matches!(view.door, Door::Open(_)) && view.addresses.is_empty() {
             return strong(t("Máy tính chưa vào mạng nào").into());
+        }
+        if carrying && ours {
+            return strong(match self.aim.and_then(peer) {
+                Some(to) => tf("Thả để gửi tới {}", &to.name),
+                None => t("Kéo ra ngoài để lấy file").into(),
+            });
         }
         if carrying {
             let online: Vec<_> = view.peers.iter().filter(|p| p.online).collect();
@@ -523,7 +547,7 @@ impl Play {
         }
     }
 
-    fn slots(&mut self, ui: &Ui, l: &Layout, pen: &Pen<'_>, hover: &mut Hover) {
+    fn slots(&mut self, ui: &Ui, cx: &mut Cx<'_>, l: &Layout, pen: &Pen<'_>, hover: &mut Hover) {
         let Some(tray) = l.tray else { return };
         let area = tray.expand(6. * l.s);
         let over = ui.rect_contains_pointer(area);
@@ -548,7 +572,15 @@ impl Play {
             }
             let tile = &slot.tile;
             let area = cell.expand(4. * l.s);
-            let r = press_area(ui, ("slot", tile.id), area, &tile.name);
+            let mut r = press_area(ui, ("slot", tile.id), area, &tile.name);
+            // File đã về đủ thì kéo ra được. Còn đang về thì kéo ở đây là dời widget.
+            if tile.step == Step::Done && !tile.paths.is_empty() {
+                r = r.interact(Sense::click_and_drag());
+                if r.drag_started_by(egui::PointerButton::Primary) && !lifted() {
+                    LIFTED.store(true, Relaxed);
+                    cx.actions.push(Action::DragFiles(tile.paths.clone(), landed));
+                }
+            }
             if r.clicked()
                 && let Some(path) = tile.paths.first()
             {
@@ -595,6 +627,18 @@ fn dropped(ui: &Ui) -> Vec<PathBuf> {
     let mut all = ui.input(all);
     all.retain(|path| !path.as_os_str().is_empty());
     all
+}
+
+/// Đang kéo file ở hàng dưới đi, hoặc vừa thả xong nên tin về nó còn có thể tới muộn.
+fn lifted() -> bool {
+    let late = || lock(&LANDED).is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+    LIFTED.load(Relaxed) || late()
+}
+
+fn landed() {
+    *lock(&LANDED) = Some(Instant::now());
+    LIFTED.store(false, Relaxed);
+    hub().taken();
 }
 
 /// Dấu bỏ của một máy ở `at` trên quỹ đạo.
@@ -752,7 +796,7 @@ fn still(ui: &Ui, l: &Layout, v: &Values) {
     let pen = Pen::new(&p, l, v);
     pen.orbit(&play.stage);
     pen.head(view.door, l.button(0).left());
-    pen.line(&play.stage, &play.line(&view, false).0, Hover::default());
+    pen.line(&play.stage, &play.line(&view, false, false).0, Hover::default());
     pen.tray(&mut play.stage, Hover::default());
 }
 

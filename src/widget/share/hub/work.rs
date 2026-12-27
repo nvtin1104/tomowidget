@@ -19,6 +19,8 @@ const IDLE: Duration = Duration::from_secs(5);
 const TURN: Duration = Duration::from_millis(250);
 /// Việc không gấp: xem lại địa chỉ mạng, file còn ở chỗ cũ không, mở lại cổng.
 const SLOW: Duration = Duration::from_secs(3);
+/// Kéo file đi xong thì trình quản lý file có thể còn chuyển nó trong chừng này.
+const MOVING: Duration = Duration::from_secs(5);
 /// Hàng dưới nhớ tối đa chừng này lượt nhận.
 const MOST_KEPT: usize = 40;
 
@@ -70,6 +72,8 @@ impl Hub {
                     files::sweep(&folder);
                     swept = folder;
                 }
+            }
+            if slow || self.lock().taken.is_some_and(|at| at.elapsed() < MOVING) {
                 self.check_files();
             }
             if watched {
@@ -143,6 +147,11 @@ impl Hub {
         }
         // Bỏ file nhận dở là xóa nó trên đĩa, nên phải làm sau khi đã thả khóa.
         drop(trash);
+    }
+
+    /// File ở hàng dưới vừa được kéo sang chỗ khác, có thể đã bị chuyển đi.
+    pub fn taken(&self) {
+        self.lock().taken = Some(Instant::now());
     }
 
     /// Bỏ khỏi hàng dưới những file đã được kéo đi hoặc xóa.

@@ -1,6 +1,8 @@
 //! Mọi lời gọi X11 nằm ở đây. Trên desktop Wayland app chạy qua XWayland, vì Wayland không cho
 //! ứng dụng tự đặt chỗ cửa sổ. Không kết nối được thì các hàm trả về rỗng.
 
+mod drag;
+
 use super::{Font, Monitor, Press, PxRect, SEGOE_WEIGHT};
 use eframe::egui::FontData;
 use fontdb::{Database, Family, Query, Source, Weight};

@@ -479,4 +479,5 @@ pub const TABLE: &[[&str; 6]] = &[
     ["Không đọc được file muốn gửi", "Cannot read the file to send", "No se puede leer el archivo que quieres enviar", "无法读取要发送的文件", "보낼 파일을 읽을 수 없습니다", "送信するファイルを読み取れません"],
     ["Mất kết nối giữa chừng", "The connection was lost", "Se perdió la conexión", "连接中断", "연결이 끊어졌습니다", "接続が途切れました"],
     ["Điện thoại", "Phone", "Teléfono", "手机", "휴대전화", "スマートフォン"],
+    ["Kéo ra ngoài để lấy file", "Drag it out to take the file", "Arrástralo fuera para llevarte el archivo", "拖到外面即可取走文件", "밖으로 끌어내 파일을 가져가세요", "外へドラッグしてファイルを取り出す"],
 ];

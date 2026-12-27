@@ -568,6 +568,10 @@ impl Host {
                 Action::SetShared(key, value) => {
                     self.shared.set_shared(&ctx, &id, key, value);
                 }
+                Action::DragFiles(paths, done) => match place.window {
+                    Some(window) => window.drag_files(&paths, done),
+                    None => done(),
+                },
             }
         }
 

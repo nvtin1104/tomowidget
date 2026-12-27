@@ -1,5 +1,7 @@
 //! Mọi lời gọi Win32 nằm ở đây.
 
+mod drag;
+
 use super::{Font, Monitor, Press, PxRect, SEGOE_WEIGHT};
 use eframe::egui::FontData;
 use std::ffi::c_void;

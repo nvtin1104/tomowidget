@@ -223,6 +223,8 @@ struct State {
     trash: Vec<Incoming>,
     waiting: Vec<PathBuf>,
     note: Option<(Trouble, Instant)>,
+    /// Lần cuối người dùng kéo file ở hàng dưới sang chỗ khác.
+    taken: Option<Instant>,
     wrong: HashMap<IpAddr, (u32, Instant)>,
     reached: bool,
 }

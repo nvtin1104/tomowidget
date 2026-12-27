@@ -190,8 +190,10 @@ pub enum Event {
 pub struct Cue {
     /// Con trỏ, khi ở trong widget.
     pub pointer: Option<Vec2>,
-    /// Đang kéo file vào.
+    /// Đang mang file ở trên widget.
     pub carrying: bool,
+    /// Ô giữa nhận những file đó.
+    pub opens: bool,
     /// Máy dưới con trỏ.
     pub aim: Option<Id>,
     /// Ô giữa dưới con trỏ.
@@ -296,7 +298,7 @@ impl Stage {
         let receiving = view.tiles.iter().any(|t| t.step == Step::Running);
         let busy = cue.carrying || sending || receiving;
         let mut moving = self.power.pull(goal(view.on), SOFT, dt);
-        moving |= self.open.pull(goal(cue.carrying), BOUNCY, dt);
+        moving |= self.open.pull(goal(cue.opens), BOUNCY, dt);
         moving |= self.lit.pull(goal(cue.core), QUICK, dt);
         moving |= self.flip.pull(goal(view.link.is_some()), SOFT, dt);
         moving |= self.bubble.pull(goal(asking), (15., 0.75), dt);
