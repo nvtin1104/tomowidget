@@ -8,7 +8,7 @@ pub mod music;
 pub mod usage;
 
 use crate::i18n::t;
-use crate::theme;
+use crate::theme::{self, Palette, Role, Theme};
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{Color32, Context, FontId, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,8 @@ pub enum FieldKind {
     },
     /// Các cặp (giá trị lưu, nhãn hiển thị).
     Choice(Vec<(String, String)>),
-    /// Các màu gợi ý dạng `#RRGGBB`; người dùng vẫn chọn được màu khác.
+    /// Các màu gợi ý dạng `#RRGGBB`; người dùng vẫn chọn được màu khác. Mục có `role` để trống,
+    /// vì màu gợi ý lấy từ theme.
     Color(Vec<String>),
     Text,
     /// Âm có sẵn hoặc âm người dùng tải lên.
@@ -48,11 +49,20 @@ pub struct SettingField {
     pub label: String,
     pub kind: FieldKind,
     pub default: Value,
+    /// Màu mặc định lấy từ theme theo vai trò này. `default` khi đó là màu ở theme than chì.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
 }
 
 impl SettingField {
     pub fn new(key: &str, label: &str, kind: FieldKind, default: impl Into<Value>) -> Self {
-        Self { key: key.into(), label: label.into(), kind, default: default.into() }
+        Self { key: key.into(), label: label.into(), kind, default: default.into(), role: None }
+    }
+
+    /// Màu mặc định theo theme.
+    pub fn color(key: &str, label: &str, role: Role) -> Self {
+        let default = hex(Theme::Graphite.palette().role(role));
+        Self { role: Some(role), ..Self::new(key, label, FieldKind::Color(vec![]), default) }
     }
 
     pub fn choice(key: &str, label: &str, options: &[(&str, &str)]) -> Self {
@@ -128,19 +138,9 @@ pub fn window_settings() -> SettingGroup {
                 FieldKind::Slider { min: 0.0, max: 1.0, step: 0.01, percent: true },
                 0.72,
             ),
-            SettingField::new(
-                "window.background",
-                t("Màu nền"),
-                FieldKind::Color(vec!["#161616".into(), "#232323".into(), "#333333".into()]),
-                "#161616",
-            ),
+            SettingField::color("window.background", t("Màu nền"), Role::Background),
             SettingField::new("window.border", t("Hiện viền"), FieldKind::Toggle, true),
-            SettingField::new(
-                "window.edge",
-                t("Màu viền"),
-                FieldKind::Color(vec!["#DADADA".into(), "#8F8F8F".into(), "#5C5C5C".into()]),
-                "#DADADA",
-            ),
+            SettingField::color("window.edge", t("Màu viền"), Role::Edge),
             SettingField::new(
                 "window.radius",
                 t("Bo góc"),
@@ -161,7 +161,33 @@ pub fn all_settings(widget: &dyn Widget) -> Vec<SettingGroup> {
 
 /// Giá trị cài đặt đã điền đủ mặc định.
 #[derive(Clone, Debug, Default)]
-pub struct Values(BTreeMap<String, Value>);
+pub struct Values(BTreeMap<String, Value>, &'static Palette);
+
+pub fn hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+/// Bộ màu cho các mục chưa tự chỉnh. Màu tự chọn không bao giờ đổi theo theme, nên khi theme không
+/// hợp với chúng thì các mục còn lại dùng màu than chì, vốn đi cùng chúng từ trước.
+fn palette_for(
+    theme: Theme,
+    groups: &[SettingGroup],
+    stored: &BTreeMap<String, Value>,
+) -> &'static Palette {
+    let (wanted, graphite) = (theme.palette(), Theme::Graphite.palette());
+    let own = |f: &SettingField| {
+        let value = stored.get(&f.key).filter(|v| f.accepts(v))?;
+        Some((f.role?, Color32::from_hex(value.as_str()?).ok()?))
+    };
+    let fields = || groups.iter().flat_map(|g| &g.fields);
+    let back = fields().find(|f| f.key == "window.background").and_then(own);
+    if let Some((_, back)) = back {
+        let clearer = theme::ratio(wanted.text, back) > theme::ratio(graphite.text, back);
+        return if wanted.light && clearer { wanted } else { graphite };
+    }
+    let suits = fields().filter_map(own).all(|(role, color)| wanted.suits(role, color));
+    if wanted.light && !suits { graphite } else { wanted }
+}
 
 impl Values {
     pub fn limit_scale(&mut self, max: f32) {
@@ -184,16 +210,28 @@ impl Values {
         self.0.insert(key.into(), value.into());
     }
     pub fn resolve(groups: &[SettingGroup], stored: &BTreeMap<String, Value>) -> Self {
-        Self(
-            groups
-                .iter()
-                .flat_map(|g| &g.fields)
-                .map(|f| {
-                    let value = stored.get(&f.key).filter(|v| f.accepts(v)).unwrap_or(&f.default);
-                    (f.key.clone(), value.clone())
-                })
-                .collect(),
-        )
+        Self::resolve_in(theme::current(), groups, stored)
+    }
+
+    /// Như [`Values::resolve`] nhưng với một theme khác theme đang dùng.
+    pub fn resolve_in(
+        theme: Theme,
+        groups: &[SettingGroup],
+        stored: &BTreeMap<String, Value>,
+    ) -> Self {
+        let palette = palette_for(theme, groups, stored);
+        let value = |f: &SettingField| match (stored.get(&f.key), f.role) {
+            (Some(own), _) if f.accepts(own) => own.clone(),
+            (_, Some(role)) => hex(palette.role(role)).into(),
+            _ => f.default.clone(),
+        };
+        let fields = groups.iter().flat_map(|g| &g.fields);
+        Self(fields.map(|f| (f.key.clone(), value(f))).collect(), palette)
+    }
+
+    /// Màu cho những phần không có mục cài đặt riêng, ví dụ vạch của đồng hồ kim.
+    pub fn palette(&self) -> &'static Palette {
+        self.1
     }
 
     pub fn bool(&self, key: &str) -> bool {
@@ -213,11 +251,22 @@ impl Values {
     }
 
     pub fn color(&self, key: &str) -> Color32 {
-        Color32::from_hex(self.str(key)).unwrap_or(crate::theme::TEXT)
+        Color32::from_hex(self.str(key)).unwrap_or(self.1.text)
     }
 }
 
 impl SettingField {
+    /// Các ô màu gợi ý, hợp với những màu khác của widget.
+    pub fn swatches(&self, values: &Values) -> Vec<Color32> {
+        match (&self.kind, self.role) {
+            (_, Some(role)) => values.palette().swatches(role),
+            (FieldKind::Color(all), _) => {
+                all.iter().filter_map(|s| Color32::from_hex(s).ok()).collect()
+            }
+            _ => vec![],
+        }
+    }
+
     /// File cấu hình có thể bị sửa tay hoặc đến từ phiên bản khác.
     fn accepts(&self, v: &Value) -> bool {
         match &self.kind {
@@ -352,7 +401,8 @@ fn settings_button(ui: &mut Ui, cx: &mut Cx<'_>) {
         full.right_top() + vec2(-side * 0.78, side * 0.78),
         Vec2::splat(side),
     );
-    if theme::icon_button(ui, rect, theme::Icon::Settings, t("Cài đặt"), theme::MUTED).clicked()
+    if theme::icon_button(ui, rect, theme::Icon::Settings, t("Cài đặt"), theme::colors().muted)
+        .clicked()
     {
         cx.actions.push(Action::OpenSettings);
     }
@@ -386,5 +436,110 @@ mod tests {
         assert!((v.f32("window.opacity") - 0.72).abs() < 1e-6);
         assert!(v.bool("window.blur"));
         assert!(v.bool("window.lock"));
+    }
+
+    fn stored(values: &[(&str, &str)]) -> BTreeMap<String, Value> {
+        values.iter().map(|(k, v)| ((*k).to_owned(), Value::from(*v))).collect()
+    }
+
+    /// Mọi mục màu của mọi widget.
+    fn color_fields() -> Vec<(Arc<dyn Widget>, SettingField)> {
+        let fields = registry().into_iter().flat_map(|w| {
+            let groups = all_settings(&*w);
+            groups.into_iter().flat_map(|g| g.fields).map(move |f| (w.clone(), f))
+        });
+        fields.filter(|(_, f)| matches!(f.kind, FieldKind::Color(_))).collect()
+    }
+
+    #[test]
+    fn graphite_widgets_look_as_before_themes() {
+        let old = |key: &str| match key {
+            "window.background" | "panel" | "panel_alt" => "#161616",
+            "wave_rest" | "backdrop_color" => "#5C5C5C",
+            "second" | "digits_alt" | "caption_color" | "date_color" | "label_color" | "long"
+            | "wave_second" | "lyrics_rest" => "#8F8F8F",
+            _ => "#DADADA",
+        };
+        let fields = color_fields();
+        assert!(fields.len() > 30);
+        for (w, f) in fields {
+            let v = Values::resolve(&all_settings(&*w), &Default::default());
+            assert_eq!(v.str(&f.key), old(&f.key), "{} {}", w.manifest().id, f.key);
+            assert!(f.role.is_some(), "{}", f.key);
+        }
+    }
+
+    #[test]
+    fn themes_change_only_colors_that_were_not_chosen() {
+        for theme in Theme::ALL {
+            theme::set_current(theme);
+            for (w, f) in color_fields() {
+                let groups = all_settings(&*w);
+                let plain = Values::resolve(&groups, &Default::default());
+                assert_eq!(plain.color(&f.key), theme.palette().role(f.role.unwrap()));
+                for own in ["#FF0000", "#FFFFFF", "#000000", "#123456"] {
+                    let v = Values::resolve(&groups, &stored(&[(&f.key, own)]));
+                    assert_eq!(v.str(&f.key), own, "{theme:?} {}", f.key);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn templates_with_colors_look_the_same_in_every_theme() {
+        for w in registry() {
+            let groups = all_settings(&*w);
+            for template in w.templates() {
+                let mut item = BTreeMap::new();
+                template.apply(&w.settings(), &mut item);
+                let graphite = Values::resolve_in(Theme::Graphite, &groups, &item);
+                let colored = item.values().any(|v| v.as_str().is_some_and(|s| s.starts_with('#')));
+                for theme in Theme::ALL {
+                    let v = Values::resolve_in(theme, &groups, &item);
+                    if !colored {
+                        assert_eq!(v.palette(), theme.palette());
+                        continue;
+                    }
+                    // Nền sáng của mẫu cũng hợp với màu của theme sáng.
+                    if v.palette() == Theme::Paper.palette() {
+                        assert!(!theme::is_dark(v.color("window.background")), "{}", template.name);
+                        continue;
+                    }
+                    assert!(v.same(&graphite), "{theme:?} {}", template.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_stays_readable_next_to_chosen_colors() {
+        let groups = all_settings(&music::Music::default());
+        let clear = |v: &Values| {
+            let back = v.color("window.background");
+            for (text, least) in [("digits", 4.5), ("label_color", 3.)] {
+                let got = theme::ratio(v.color(text), back);
+                assert!(got >= least, "{text} {got} {v:?}");
+            }
+            assert!(theme::ratio(v.palette().text, back) >= 4.5);
+        };
+        for theme in Theme::ALL {
+            theme::set_current(theme);
+            // Nền tối tự chọn từ các bản trước, và nền sáng chọn khi đang dùng theme sáng.
+            for back in ["#161616", "#0E0E0E", "#2A1C4D"] {
+                clear(&Values::resolve(&groups, &stored(&[("window.background", back)])));
+            }
+            if theme.palette().light {
+                clear(&Values::resolve(&groups, &stored(&[("window.background", "#FFFFFF")])));
+            }
+            // Chữ trắng tự chọn thì nền phải tối.
+            clear(&Values::resolve(&groups, &stored(&[("digits", "#FFFFFF")])));
+        }
+        // Màu hợp với theme sáng thì không kéo cả widget về nền tối, kể cả mọi ô gợi ý.
+        theme::set_current(Theme::Paper);
+        let paper = Theme::Paper.palette();
+        for color in paper.swatches(Role::Accent).into_iter().map(hex).chain(["#1F5FBF".into()]) {
+            let v = Values::resolve(&groups, &stored(&[("accent", &color)]));
+            assert_eq!(v.palette(), paper, "{color}");
+        }
     }
 }

@@ -1,5 +1,5 @@
 use crate::i18n::t;
-use crate::theme;
+use crate::theme::{self, Role};
 use crate::widget::{FieldKind, SettingField, SettingGroup, Template, Values};
 use eframe::egui::Color32;
 use serde_json::Value;
@@ -31,11 +31,6 @@ pub fn schema(id: &str) -> Vec<SettingGroup> {
     all
 }
 
-pub(in crate::widget) fn color(key: &str, label: &str, default: &str) -> SettingField {
-    let swatches = ["#DADADA", "#8F8F8F", "#5C5C5C", "#161616"].map(String::from).to_vec();
-    SettingField::new(key, label, FieldKind::Color(swatches), default)
-}
-
 pub(in crate::widget) fn slider(
     key: &str,
     label: &str,
@@ -63,7 +58,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
         ),
         slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
         slider("pad", t("Lề trong"), [4., 40., 1.], 14.),
-        color("accent", t("Màu nhấn"), "#DADADA"),
+        F::color("accent", t("Màu nhấn"), Role::Accent),
     ];
     let mut format =
         F::choice("format", t("Định dạng"), &[("full", "00:05:00"), ("short", "05:00")]);
@@ -76,11 +71,11 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
         slider("weight", t("Độ đậm"), [300., 700., 20.], 340.),
         slider("digit_size", t("Cỡ chữ số"), [0.6, 2., 0.05], 1.),
         slider("spacing", t("Giãn chữ số"), [0., 0.3, 0.01], 0.),
-        color("digits", t("Màu chữ số"), "#DADADA"),
+        F::color("digits", t("Màu chữ số"), Role::Text),
         toggle("two_tone", t("Màu riêng cho phần cuối"), false),
-        color("digits_alt", t("Màu phần cuối"), "#8F8F8F"),
-        color("panel", t("Màu ô số"), "#161616"),
-        color("panel_alt", t("Màu ô phần cuối"), "#161616"),
+        F::color("digits_alt", t("Màu phần cuối"), Role::Muted),
+        F::color("panel", t("Màu ô số"), Role::Background),
+        F::color("panel_alt", t("Màu ô phần cuối"), Role::Background),
         slider("tail_size", t("Cỡ phần cuối"), [0.4, 1., 0.05], 1.),
         format,
         F::choice(
@@ -96,7 +91,7 @@ fn counter(countdown: bool) -> Vec<SettingGroup> {
         toggle("caption", t("Hiện tên"), false),
         F::choice("caption_side", t("Vị trí"), &[("bottom", t("Dưới")), ("top", t("Trên"))]),
         slider("caption_size", t("Cỡ chữ"), [9., 24., 1.], 12.),
-        color("caption_color", t("Màu chữ"), "#8F8F8F"),
+        F::color("caption_color", t("Màu chữ"), Role::Muted),
     ];
     if countdown {
         caption.push(toggle("show_target", t("Kèm ngày đích"), true));
@@ -212,7 +207,7 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
             FieldKind::Slider { min: 0.7, max: 2.5, step: 0.05, percent: true },
             1.0,
         ),
-        color("accent", t("Màu nhấn"), "#DADADA"),
+        F::color("accent", t("Màu nhấn"), Role::Accent),
     ];
     let mut format = vec![];
     if analog {
@@ -245,9 +240,9 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     } else {
         [t("Màu chữ giờ"), t("Màu chữ phút"), t("Màu chữ giây")]
     };
-    let parts = [("hour", "#DADADA"), ("minute", "#DADADA"), ("second", "#8F8F8F")];
-    for ((key, default), label) in parts.into_iter().zip(labels) {
-        style.push(color(key, label, default));
+    let parts = [("hour", Role::Text), ("minute", Role::Text), ("second", Role::Soft)];
+    for ((key, role), label) in parts.into_iter().zip(labels) {
+        style.push(F::color(key, label, role));
     }
     format.push(F::new(
         "seconds",
@@ -257,7 +252,7 @@ pub fn groups(face: &str) -> Vec<SettingGroup> {
     ));
     if face == "date" {
         style.push(F::choice("date_font", t("Phông chữ ngày"), theme::DIGIT_FONTS));
-        style.push(color("date_color", t("Màu ngày"), "#8F8F8F"));
+        style.push(F::color("date_color", t("Màu ngày"), Role::Muted));
         let sample = jiff::civil::date(2026, 12, 23).at(0, 0, 0, 0);
         let [long, short, full] = ["long", "short", "full"].map(|f| crate::i18n::date(f, sample));
         format.push(F::choice(

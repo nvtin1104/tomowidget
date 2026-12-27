@@ -3,7 +3,7 @@
 use super::alarms::{WHEEL_ROW, group, wheel};
 use super::engine::{Countdown, Engine, Now, Phase, SNOOZE_MINUTES};
 use crate::i18n::{self, t as tr, tf};
-use crate::theme::{self, ACCENT, MUTED, SELECTED, TEXT};
+use crate::theme::{self, colors};
 use eframe::egui::{Align, Align2, DragValue, Layout, Rect, RichText, Sense, Ui, vec2};
 use jiff::civil::Date;
 
@@ -25,8 +25,10 @@ pub fn countdown(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
                 Phase::Done => tr("Đã hết giờ").to_owned(),
                 _ => tr("Đang tạm dừng").to_owned(),
             };
-            ui.label(RichText::new(status).color(TEXT));
-            ui.label(RichText::new(tr("Bấm Đặt lại để đổi thời gian.")).size(12.5).color(MUTED));
+            ui.label(RichText::new(status).color(colors().text));
+            ui.label(
+                RichText::new(tr("Bấm Đặt lại để đổi thời gian.")).size(12.5).color(colors().muted),
+            );
             return;
         }
         ui.horizontal(|ui| {
@@ -54,7 +56,7 @@ fn duration(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let step = (area.width() / 3.).min(116.);
     let band = Rect::from_center_size(area.center(), vec2(step * 3., WHEEL_ROW));
-    ui.painter().rect_filled(band, 10., SELECTED);
+    ui.painter().rect_filled(band, 10., colors().selected);
     let columns =
         [(100, tr("Giờ"), tr("giờ")), (60, tr("Phút"), tr("phút")), (60, tr("Giây"), tr("giây"))];
     for (i, (value, (count, name, unit))) in parts.iter_mut().zip(columns).enumerate() {
@@ -62,7 +64,7 @@ fn duration(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
         let rect = Rect::from_center_size(center, vec2(step - 6., area.height()));
         wheel(ui, rect, value, count, name);
         let at = center + vec2(22., 3.);
-        theme::text(ui.painter(), at, Align2::LEFT_CENTER, unit, theme::body(11.5), MUTED);
+        theme::text(ui.painter(), at, Align2::LEFT_CENTER, unit, theme::body(11.5), colors().muted);
     }
     ui.vertical_centered(|ui| {
         let presets = [1, 5, 10, 15, 25, 45];
@@ -93,7 +95,7 @@ fn date(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
     let (mut hour, mut minute) = (t.hour(), t.minute());
     let two = |n: f64, _: std::ops::RangeInclusive<usize>| format!("{n:02}");
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Ngày")).color(TEXT));
+        ui.label(RichText::new(tr("Ngày")).color(colors().text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let this_year = now.local.year();
             ui.add(DragValue::new(&mut year).range(this_year..=this_year + 50).speed(0.05))
@@ -109,7 +111,7 @@ fn date(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
         });
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tr("Giờ")).color(TEXT));
+        ui.label(RichText::new(tr("Giờ")).color(colors().text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add(DragValue::new(&mut minute).range(0..=59).speed(0.12).custom_formatter(two))
                 .on_hover_text(tr("Phút"));
@@ -124,7 +126,7 @@ fn date(ui: &mut Ui, c: &mut Countdown, now: Now) -> bool {
         c.target = day.at(hour, minute, 0, 0);
     }
     if c.target <= now.local {
-        ui.label(RichText::new(tr("Chọn một thời điểm sắp tới.")).size(12.5).color(MUTED));
+        ui.label(RichText::new(tr("Chọn một thời điểm sắp tới.")).size(12.5).color(colors().muted));
     }
     c.target != t
 }
@@ -144,11 +146,14 @@ pub fn alert(ui: &mut Ui, e: &mut Engine, now: Now) -> bool {
                     changed = true;
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(eframe::egui::Label::new(RichText::new(text).color(MUTED)).truncate());
+                    ui.add(
+                        eframe::egui::Label::new(RichText::new(text).color(colors().muted))
+                            .truncate(),
+                    );
                 });
             });
         } else {
-            if theme::primary(ui, tr("Tắt"), ACCENT).clicked() {
+            if theme::primary(ui, tr("Tắt"), colors().accent).clicked() {
                 e.dismiss();
                 changed = true;
             }

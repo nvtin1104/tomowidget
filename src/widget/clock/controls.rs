@@ -227,7 +227,7 @@ fn button(
         Some(fill) => fill.lerp_to_gamma(Color32::WHITE, 0.25 * hover),
         None => Color32::WHITE.gamma_multiply(0.08 + 0.12 * hover),
     };
-    let ring = if r.has_focus() { Stroke::new(1., theme::white(150)) } else { Stroke::NONE };
+    let ring = if r.has_focus() { Stroke::new(1., theme::overlay(150)) } else { Stroke::NONE };
     ui.painter().circle(c, radius, color.gamma_multiply(t), ring);
     if let Some(k) = since(ui, id.with("ring"), r.clicked(), RIPPLE) {
         let line = Stroke::new(2. * (1. - k), Color32::WHITE.gamma_multiply(0.6 * (1. - k) * t));

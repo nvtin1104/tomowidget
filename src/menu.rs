@@ -4,7 +4,7 @@
 use crate::app::Shared;
 use crate::i18n::t;
 use crate::platform::{self as win, Presses, PxRect, Window};
-use crate::theme::{self, Icon, TEXT};
+use crate::theme::{self, Icon, colors};
 use eframe::egui::{
     self, Align2, Color32, Context, Response, Sense, StrokeKind, Ui, ViewportBuilder, ViewportId,
     vec2,
@@ -16,14 +16,22 @@ const WIDTH: f32 = 176.;
 const ROW: f32 = 32.;
 const PAD: f32 = 5.;
 const AWAY: Duration = Duration::from_millis(1500);
-const DANGER: Color32 = Color32::from_rgb(0xF0, 0x7A, 0x70);
+
+/// Màu của lần bấm xóa thứ hai.
+fn danger() -> Color32 {
+    if colors().light {
+        Color32::from_rgb(0xB3, 0x26, 0x1E)
+    } else {
+        Color32::from_rgb(0xF0, 0x7A, 0x70)
+    }
+}
 
 fn item(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     let r = r.on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, 5., theme::white(20));
+        ui.painter().rect_filled(rect, 5., theme::overlay(20));
     }
     theme::draw_icon(ui.painter(), rect.left_center() + vec2(16., 0.), 6., icon, color);
     let at = rect.left_center() + vec2(32., 0.);
@@ -35,7 +43,7 @@ fn item(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> Response {
 /// xác nhận.
 fn delete(ui: &mut Ui, confirm: &mut bool) -> bool {
     let label = if *confirm { t("Xác nhận xóa") } else { t("Xóa") };
-    let r = item(ui, Icon::Trash, label, if *confirm { DANGER } else { TEXT });
+    let r = item(ui, Icon::Trash, label, if *confirm { danger() } else { colors().text });
     let sure = *confirm && r.clicked() && !r.double_clicked() && !r.triple_clicked();
     *confirm |= r.clicked();
     sure
@@ -156,13 +164,13 @@ fn contents(menu: &mut Menu, ui: &mut Ui, title: &str) -> Option<Choice> {
             w.set_rect(on.map_or(rect, |m| rect.clamped_into(m.work)));
         }
     }
-    ui.painter().rect_filled(full, theme::RADIUS, theme::CARD);
+    ui.painter().rect_filled(full, theme::RADIUS, theme::colors().card);
     ui.painter().rect_stroke(full, theme::RADIUS, theme::hairline(), StrokeKind::Inside);
 
     let mut choice = None;
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink(PAD)));
     ui.spacing_mut().item_spacing.y = 0.;
-    if item(&mut ui, Icon::Hide, t("Ẩn khỏi desktop"), TEXT).clicked() {
+    if item(&mut ui, Icon::Hide, t("Ẩn khỏi desktop"), colors().text).clicked() {
         choice = Some(Choice::Hide);
     }
     if delete(&mut ui, &mut menu.confirm) {

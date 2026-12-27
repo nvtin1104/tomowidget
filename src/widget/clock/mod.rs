@@ -14,7 +14,7 @@ pub(super) mod settings;
 use super::{Action, Cx, Manifest, SettingGroup, Sound, Template, Tick, Values, Widget};
 use super::{settings_button, truncated};
 use crate::i18n::{self, t as tr, tf};
-use crate::theme::{self, Icon, MUTED};
+use crate::theme::{self, Icon, colors};
 use controls::Press;
 use counter::{Reading, Skin};
 use dash::Display;
@@ -416,7 +416,7 @@ impl Widget for Clock {
                     &date,
                     "",
                     font,
-                    [v.color("date_color"), MUTED],
+                    [v.color("date_color"), colors().muted],
                 );
             }
             if !cx.preview && ui.rect_contains_pointer(full) {
@@ -524,6 +524,17 @@ pub fn thumbnail(ui: &Ui, id: &str, area: Rect) {
             counter::sample(&p, area.shrink(12.), id, &values, "");
         }
     }
+}
+
+/// Đồng hồ kim với màu mặc định của `theme`, cho thẻ chọn theme.
+pub fn theme_sample(p: &eframe::egui::Painter, area: Rect, theme: theme::Theme) {
+    let stored = [("face".to_owned(), Value::from("analog"))].into();
+    let groups = crate::widget::all_settings(&Clock::new("clock", ""));
+    let values = Values::resolve_in(theme, &groups, &stored);
+    let look = Look::read("analog", &values);
+    let time = jiff::civil::date(2026, 1, 1).at(10, 9, 36, 0);
+    let zoom = area.height() / faces::measure(p, &look, time).y;
+    faces::paint(p, &look, time, look.accent, area.center(), zoom);
 }
 
 impl Clock {
@@ -923,7 +934,7 @@ mod tests {
                 1.,
                 false,
                 "Đếm ngược 6".into(),
-                [theme::ACCENT, MUTED],
+                [theme::colors().accent, colors().muted],
             );
         });
         out.textures_delta.clear();

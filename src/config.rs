@@ -12,6 +12,12 @@ pub struct Config {
     /// Mã ngôn ngữ giao diện, xem `i18n::Lang`.
     #[serde(default = "default_language")]
     pub language: String,
+    /// Mã theme màu, xem `theme::Theme`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Đã qua màn hình chào. File từ các bản trước không có mục này, và người dùng cũ thì khỏi chào.
+    #[serde(default = "welcomed")]
+    pub welcomed: bool,
     pub widgets: BTreeMap<String, WidgetConfig>,
 }
 
@@ -19,9 +25,23 @@ fn default_language() -> String {
     crate::i18n::Lang::default().code().to_owned()
 }
 
+fn default_theme() -> String {
+    crate::theme::Theme::default().code().to_owned()
+}
+
+fn welcomed() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 7, language: default_language(), widgets: BTreeMap::new() }
+        Self {
+            version: 7,
+            language: default_language(),
+            theme: default_theme(),
+            welcomed: welcomed(),
+            widgets: BTreeMap::new(),
+        }
     }
 }
 
@@ -360,7 +380,10 @@ pub fn load(path: &Path) -> io::Result<Config> {
     use io::Write;
     let bytes = match fs::read(path) {
         Ok(data) => data,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+        // Chưa có file nào thì đây là lần mở đầu tiên trên máy.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Config { welcomed: false, ..Config::default() });
+        }
         Err(e) => return Err(e),
     };
     let mut config = Config::default();
@@ -447,6 +470,26 @@ mod tests {
         w.values.insert("scale".into(), 1.5.into());
         save(&path, &c).unwrap();
         assert_eq!(load(&path).unwrap(), c);
+    }
+
+    #[test]
+    fn only_a_new_computer_gets_the_welcome_page() {
+        let path = temp("welcome");
+        let fresh = load(&path).unwrap();
+        assert!(!fresh.welcomed);
+        assert_eq!(fresh.theme, "graphite");
+        // Đóng giữa chừng: file đã có nhưng lần sau vẫn chào.
+        save(&path, &fresh).unwrap();
+        assert!(!load(&path).unwrap().welcomed);
+        let done = Config { welcomed: true, theme: "forest".into(), ..fresh };
+        save(&path, &done).unwrap();
+        assert_eq!(load(&path).unwrap(), done);
+        // File của 0.3.0 không có hai mục này, và vẫn là phiên bản 7 nên không cần sao lưu.
+        fs::write(&path, r#"{"version":7,"language":"en","widgets":{}}"#).unwrap();
+        let old = load(&path).unwrap();
+        assert!(old.welcomed);
+        assert_eq!((old.language.as_str(), old.theme.as_str()), ("en", "graphite"));
+        assert!(!path.with_extension("v7.json").exists());
     }
 
     #[test]

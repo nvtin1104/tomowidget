@@ -1186,7 +1186,7 @@ fn face(v: &Values, size: f32, strong: bool, color: Color32) -> TextFormat {
 
 /// Chỉnh độ sáng của `color` cho đủ nổi trên nền `back`, giữ sắc màu.
 fn readable(color: Color32, back: Color32) -> Color32 {
-    let dark = theme::contrast(back) == theme::TEXT;
+    let dark = theme::is_dark(back);
     let aim = if dark { Color32::WHITE } else { Color32::BLACK };
     let clear = |c: Color32| {
         let [r, g, b, _] = c.to_array().map(f32::from);
@@ -1638,7 +1638,7 @@ mod tests {
 
     #[test]
     fn cover_colors_stay_readable() {
-        let light = |c: Color32| theme::contrast(c) != theme::TEXT;
+        let light = |c: Color32| !theme::is_dark(c);
         for color in [Color32::BLACK, Color32::from_rgb(20, 0, 90), Color32::WHITE] {
             assert!(light(readable(color, Color32::BLACK)));
             assert!(!light(readable(color, Color32::WHITE)));

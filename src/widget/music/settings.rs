@@ -1,8 +1,8 @@
 //! Cài đặt và các mẫu của trình phát nhạc.
 
 use crate::i18n::t;
-use crate::theme;
-use crate::widget::clock::settings::{color, slider, toggle};
+use crate::theme::{self, Role};
+use crate::widget::clock::settings::{slider, toggle};
 use crate::widget::{FieldKind, SettingField, SettingGroup, Template, Values};
 use serde_json::Value;
 
@@ -102,9 +102,9 @@ fn wave() -> SettingGroup {
                 t("Màu sóng"),
                 &[("own", t("Tự chọn")), ("two", t("Hai màu")), ("cover", t("Theo ảnh bìa"))],
             ),
-            color("wave_color", t("Màu phần đã phát"), "#DADADA"),
-            color("wave_second", t("Màu thứ hai"), "#8F8F8F"),
-            color("wave_rest", t("Màu phần còn lại"), "#5C5C5C"),
+            F::color("wave_color", t("Màu phần đã phát"), Role::Accent),
+            F::color("wave_second", t("Màu thứ hai"), Role::Soft),
+            F::color("wave_rest", t("Màu phần còn lại"), Role::Faint),
         ],
     )
 }
@@ -119,8 +119,8 @@ fn lyrics() -> SettingGroup {
             slider("lyrics_lines", t("Số dòng"), [1., 9., 1.], 3.),
             slider("lyrics_size", t("Cỡ chữ"), [10., 32., 1.], 14.),
             F::choice("lyrics_align", t("Căn lề"), &[("center", t("Giữa")), ("left", t("Trái"))]),
-            color("lyrics_color", t("Màu dòng đang hát"), "#DADADA"),
-            color("lyrics_rest", t("Màu dòng khác"), "#8F8F8F"),
+            F::color("lyrics_color", t("Màu dòng đang hát"), Role::Text),
+            F::color("lyrics_rest", t("Màu dòng khác"), Role::Muted),
             F::new("lyrics_shift", t("Hiện lời sớm hơn (giây)"), shift, 0.),
         ],
     )
@@ -135,14 +135,14 @@ fn look() -> SettingGroup {
             slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
             slider("width", t("Chiều rộng"), [220., 560., 10.], 300.),
             F::choice("font", t("Phông chữ"), theme::TEXT_FONTS),
-            color("digits", t("Màu chữ"), "#DADADA"),
-            color("label_color", t("Màu chữ phụ"), "#8F8F8F"),
+            F::color("digits", t("Màu chữ"), Role::Text),
+            F::color("label_color", t("Màu chữ phụ"), Role::Muted),
             F::choice(
                 "accent_tint",
                 t("Màu nhấn"),
                 &[("own", t("Tự chọn")), ("cover", t("Theo ảnh bìa"))],
             ),
-            color("accent", t("Màu nhấn tự chọn"), "#DADADA"),
+            F::color("accent", t("Màu nhấn tự chọn"), Role::Accent),
             F::choice(
                 "backdrop",
                 t("Kiểu nền"),
@@ -153,7 +153,7 @@ fn look() -> SettingGroup {
                     ("cover", t("Ảnh bìa")),
                 ],
             ),
-            color("backdrop_color", t("Màu nền thứ hai"), "#5C5C5C"),
+            F::color("backdrop_color", t("Màu nền thứ hai"), Role::Backdrop),
             F::new("backdrop_angle", t("Hướng chuyển màu (độ)"), angle, 160.),
             slider("backdrop_blur", t("Làm mờ ảnh"), [0., 1., 0.05], 0.6),
             slider("backdrop_dim", t("Phủ màu nền"), [0., 0.95, 0.05], 0.55),

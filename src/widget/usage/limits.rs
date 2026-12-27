@@ -1,6 +1,6 @@
 //! Widget hạn mức: phần đã dùng của cửa sổ 5 giờ và tuần.
 
-use super::super::clock::settings::{color, slider, toggle};
+use super::super::clock::settings::{slider, toggle};
 use super::super::{
     Cx, Manifest, SettingField, SettingGroup, Tick, Values, Widget, settings_button, truncated,
 };
@@ -8,7 +8,7 @@ use super::cli::{self, Cli};
 use super::source::{self, Limit, Tool};
 use super::{PAD, logo, setup, tools};
 use crate::i18n::{self, t, tf};
-use crate::theme;
+use crate::theme::{self, Role};
 use eframe::egui::{Color32, Galley, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::Value;
@@ -116,10 +116,10 @@ impl Widget for Limits {
                 t("Giao diện"),
                 vec![
                     slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
-                    color("digits", t("Màu chữ số"), "#DADADA"),
-                    color("label_color", t("Màu chữ"), "#8F8F8F"),
-                    color("short", t("Màu hạn mức 5 giờ"), "#DADADA"),
-                    color("long", t("Màu hạn mức tuần"), "#8F8F8F"),
+                    SettingField::color("digits", t("Màu chữ số"), Role::Text),
+                    SettingField::color("label_color", t("Màu chữ"), Role::Muted),
+                    SettingField::color("short", t("Màu hạn mức 5 giờ"), Role::Accent),
+                    SettingField::color("long", t("Màu hạn mức tuần"), Role::Soft),
                 ],
             ),
         ]
@@ -623,8 +623,8 @@ fn arc(p: &Painter, c: Pos2, radius: f32, width: f32, used: f32, color: Color32)
 /// Hình minh họa tĩnh cho card ở trang Thêm widget.
 pub fn thumbnail(ui: &Ui, area: Rect) {
     let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-    arc(&p, area.center(), 40., 9., 0.7, theme::MUTED);
-    arc(&p, area.center(), 27., 9., 0.4, theme::TEXT);
+    arc(&p, area.center(), 40., 9., 0.7, theme::colors().muted);
+    arc(&p, area.center(), 27., 9., 0.4, theme::colors().text);
 }
 
 #[cfg(test)]

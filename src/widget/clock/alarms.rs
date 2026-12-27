@@ -5,7 +5,7 @@ use super::DAYS;
 use super::engine::{Alarm, AlarmSound, Engine, Now, until_text};
 use crate::i18n::{self, t, tf};
 use crate::sound;
-use crate::theme::{self, ACCENT, CARD, Icon, MUTED, SELECTED, TEXT};
+use crate::theme::{self, Icon, colors};
 use crate::widget::{Action, Cx, Values};
 use eframe::egui::{
     self, Align, Align2, Color32, Event, EventFilter, Key, Layout, Rect, Response, RichText,
@@ -154,14 +154,14 @@ fn list(
     let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::hover());
     let p = ui.painter();
     let at = pos2(top.left(), top.top() + 14.);
-    theme::text(p, at, Align2::LEFT_CENTER, t("Báo thức"), theme::semibold(20.), TEXT);
+    theme::text(p, at, Align2::LEFT_CENTER, t("Báo thức"), theme::semibold(20.), colors().text);
     let hint = match next {
         Some(at) => until_text(now.local, at),
         None if e.alarms.is_empty() => t("Vẫn reo khi đồng hồ bị ẩn").to_owned(),
         None => t("Tất cả đang tắt").to_owned(),
     };
     let at = pos2(top.left(), top.top() + 37.);
-    theme::text(p, at, Align2::LEFT_CENTER, &hint, theme::body(12.5), MUTED);
+    theme::text(p, at, Align2::LEFT_CENTER, &hint, theme::body(12.5), colors().muted);
     let add = Rect::from_center_size(pos2(top.right() - 20., top.center().y), Vec2::splat(38.));
     if round_button(ui, add, Icon::Plus, t("Tạo báo thức")) {
         d.open(None);
@@ -193,12 +193,12 @@ fn list(
                 });
                 surface(ui, rect, &r);
                 let p = ui.painter();
-                let fg = if on { TEXT } else { MUTED };
+                let fg = if on { colors().text } else { colors().muted };
                 let left = rect.left() + 16.;
                 let at = pos2(left, rect.top() + 29.);
                 theme::text(p, at, Align2::LEFT_CENTER, &time, theme::digits("segoe", 32.), fg);
                 let at = pos2(left, rect.bottom() - 19.);
-                clipped(ui, at, rect.width() - 86., &about, 12.5, MUTED);
+                clipped(ui, at, rect.width() - 86., &about, 12.5, colors().muted);
                 let place = Rect::from_center_size(
                     pos2(rect.right() - 34., rect.center().y),
                     vec2(36., 20.),
@@ -230,10 +230,10 @@ fn list(
 
 /// Nền thẻ bấm được.
 fn surface(ui: &Ui, rect: Rect, r: &Response) {
-    let line = if r.has_focus() { Stroke::new(1., theme::white(150)) } else { theme::hairline() };
-    ui.painter().rect(rect, 12., CARD, line, StrokeKind::Inside);
+    let line = if r.has_focus() { Stroke::new(1., theme::overlay(150)) } else { theme::hairline() };
+    ui.painter().rect(rect, 12., colors().card, line, StrokeKind::Inside);
     if r.hovered() {
-        ui.painter().rect_filled(rect, 12., theme::white(8));
+        ui.painter().rect_filled(rect, 12., theme::overlay(8));
     }
 }
 
@@ -250,10 +250,14 @@ fn round_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str) -> bool {
         ui.interact(rect, ui.scope_id().with(name), Sense::click()).on_hover_cursor(theme::HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let radius = rect.width() / 2.;
-    let fill = if r.hovered() { TEXT } else { ACCENT };
+    let fill = if r.hovered() { colors().text } else { colors().accent };
     ui.painter().circle_filled(rect.center(), radius, fill);
     if r.has_focus() {
-        ui.painter().circle_stroke(rect.center(), radius + 2., Stroke::new(1., theme::white(150)));
+        ui.painter().circle_stroke(
+            rect.center(),
+            radius + 2.,
+            Stroke::new(1., theme::overlay(150)),
+        );
     }
     theme::draw_icon(ui.painter(), rect.center(), 8.5, icon, theme::contrast(fill));
     r.on_hover_text(name).clicked()
@@ -267,20 +271,21 @@ fn link_row(ui: &mut Ui, label: &str, value: &str) -> bool {
     surface(ui, rect, &r);
     let p = ui.painter();
     let at = rect.left_center() + vec2(16., 0.);
-    let name = theme::text(p, at, Align2::LEFT_CENTER, label, theme::body(13.5), TEXT);
+    let name = theme::text(p, at, Align2::LEFT_CENTER, label, theme::body(13.5), colors().text);
     let arrow = rect.right_center() - vec2(20., 0.);
-    theme::draw_icon(p, arrow, 5.5, Icon::Next, MUTED);
+    theme::draw_icon(p, arrow, 5.5, Icon::Next, colors().muted);
     let room = Rect::from_min_max(
         pos2(name.right() + 16., rect.top()),
         pos2(arrow.x - 12., rect.bottom()),
     );
-    let mut job = egui::text::LayoutJob::simple_singleline(value.into(), theme::body(12.5), MUTED);
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(value.into(), theme::body(12.5), colors().muted);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.width().max(20.));
     let galley = p.layout_job(job);
     p.galley(
         pos2(room.right() - galley.size().x, room.center().y - galley.size().y / 2.),
         galley,
-        MUTED,
+        colors().muted,
     );
     r.clicked()
 }
@@ -302,7 +307,7 @@ fn edit(
         title,
         |ui| cancel = ui.button(t("Hủy")).clicked(),
         |ui| {
-            save = theme::primary(ui, t("Lưu"), ACCENT).clicked();
+            save = theme::primary(ui, t("Lưu"), colors().accent).clicked();
         },
     );
     if save {
@@ -318,10 +323,10 @@ fn edit(
     let size = vec2(ui.available_width(), WHEEL_ROW * rows as f32);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let band = Rect::from_center_size(area.center(), vec2(236., WHEEL_ROW));
-    ui.painter().rect_filled(band, 10., SELECTED);
+    ui.painter().rect_filled(band, 10., colors().selected);
     let font = theme::digits("segoe", 28.);
     let colon = area.center() - vec2(0., 2.);
-    theme::text(ui.painter(), colon, Align2::CENTER_CENTER, ":", font, TEXT);
+    theme::text(ui.painter(), colon, Align2::CENTER_CENTER, ":", font, colors().text);
     for (x, value, count, name) in
         [(-59., &mut d.time.0, 24, t("Giờ")), (59., &mut d.time.1, 60, t("Phút"))]
     {
@@ -331,15 +336,15 @@ fn edit(
     let alarm = d.alarm(now);
     ui.vertical_centered(|ui| {
         let text = alarm.next.map(|at| until_text(now.local, at)).unwrap_or_default();
-        ui.label(RichText::new(text).size(12.5).color(MUTED));
+        ui.label(RichText::new(text).size(12.5).color(colors().muted));
     });
 
     group().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Lặp lại")).color(TEXT));
+            ui.label(RichText::new(t("Lặp lại")).color(colors().text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(day_summary(&alarm, now)).size(12.5).color(MUTED));
+                ui.label(RichText::new(day_summary(&alarm, now)).size(12.5).color(colors().muted));
             });
         });
         let gap = ((ui.available_width() - 7. * 34.) / 6.).clamp(4., 14.);
@@ -352,7 +357,7 @@ fn edit(
     });
     group().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Tên")).color(TEXT));
+            ui.label(RichText::new(t("Tên")).color(colors().text));
             ui.add(
                 TextEdit::singleline(&mut d.label)
                     .hint_text(t("Báo thức"))
@@ -394,7 +399,7 @@ pub fn group() -> egui::Frame {
 fn header(ui: &mut Ui, title: &str, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
     let font = theme::semibold(15.);
-    theme::text(ui.painter(), rect.center(), Align2::CENTER_CENTER, title, font, TEXT);
+    theme::text(ui.painter(), rect.center(), Align2::CENTER_CENTER, title, font, colors().text);
     let side = |layout| UiBuilder::new().max_rect(rect).layout(layout);
     left(&mut ui.new_child(side(Layout::left_to_right(Align::Center)).id_salt("left")));
     right(&mut ui.new_child(side(Layout::right_to_left(Align::Center)).id_salt("right")));
@@ -408,11 +413,11 @@ fn day(ui: &mut Ui, on: &mut bool, name: &str) {
     }
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *on, name));
     let (fill, fg) = match (*on, r.hovered()) {
-        (true, _) => (ACCENT, theme::contrast(ACCENT)),
-        (false, true) => (theme::white(30), TEXT),
-        (false, false) => (theme::white(12), MUTED),
+        (true, _) => (colors().accent, theme::contrast(colors().accent)),
+        (false, true) => (theme::overlay(30), colors().text),
+        (false, false) => (theme::overlay(12), colors().muted),
     };
-    let line = if r.has_focus() { Stroke::new(1., theme::white(150)) } else { Stroke::NONE };
+    let line = if r.has_focus() { Stroke::new(1., theme::overlay(150)) } else { Stroke::NONE };
     ui.painter().circle(rect.center(), 17., fill, line);
     let font = theme::semibold(12.);
     theme::text(ui.painter(), rect.center(), Align2::CENTER_CENTER, name, font, fg);
@@ -503,7 +508,11 @@ pub fn wheel(ui: &mut Ui, rect: Rect, value: &mut i8, count: i32, name: &str) {
         let n = (i32::from(*value) + k).rem_euclid(count);
         let near = distance.abs() < 0.5;
         let fade = 1. - distance.abs() / (rect.height() / WHEEL_ROW / 2. + 0.4);
-        let color = if near { TEXT } else { TEXT.gamma_multiply(fade.clamp(0.08, 1.) * 0.7) };
+        let color = if near {
+            colors().text
+        } else {
+            colors().text.gamma_multiply(fade.clamp(0.08, 1.) * 0.7)
+        };
         let (size, strong) = if near { (30., focus) } else { (21., 0.) };
         theme::digits_weighted(&p, at, &format!("{n:02}"), size, strong, color);
     }
@@ -526,7 +535,7 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
     );
     group().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Âm lượng")).color(TEXT));
+            ui.label(RichText::new(t("Âm lượng")).color(colors().text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let now = chosen.as_ref().unwrap_or(&fallback);
                 let mut volume = f64::from(now.volume) / 100.;
@@ -554,7 +563,7 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
             });
         });
         if let Some(error) = sound::error() {
-            ui.add(egui::Label::new(RichText::new(error).size(12.5).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(error).size(12.5).color(colors().text)).wrap());
         }
         let files = sound::files();
         group().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
@@ -565,7 +574,7 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
                     t("Chưa có âm nào. Chọn tệp MP3, WAV, OGG, FLAC hoặc M4A; app giữ một bản sao để dùng lại cho mọi báo thức."),
                 );
                 egui::Frame::NONE.inner_margin(12.).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).wrap());
+                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(colors().muted)).wrap());
                 });
             }
             for (tone, label) in &files {
@@ -633,7 +642,7 @@ fn sounds(ui: &mut Ui, d: &mut Draft, cx: &mut Cx<'_>, compact: bool) {
 }
 
 fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.5).color(MUTED));
+    ui.label(RichText::new(text).size(12.5).color(colors().muted));
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -674,13 +683,13 @@ fn tone_row(
             egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label)
         });
         if r.hovered() || r.has_focus() {
-            ui.painter().rect_filled(rect, 8., theme::white(12));
+            ui.painter().rect_filled(rect, 8., theme::overlay(12));
         }
         let c = rect.left_center() + vec2(20., 0.);
-        let line = Stroke::new(1.5, if selected { ACCENT } else { theme::white(80) });
+        let line = Stroke::new(1.5, if selected { colors().accent } else { theme::overlay(80) });
         ui.painter().circle_stroke(c, 7.5, line);
         if selected {
-            ui.painter().circle_filled(c, 4., ACCENT);
+            ui.painter().circle_filled(c, 4., colors().accent);
         }
         let mut out = r.clicked().then_some(Row::Pick);
         let mut right = rect.right() - 8.;
@@ -689,7 +698,7 @@ fn tone_row(
             let layout = Layout::right_to_left(Align::Center);
             let place = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));
             let mut side = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-            if theme::primary(&mut side, t("Xóa"), ACCENT).clicked() {
+            if theme::primary(&mut side, t("Xóa"), colors().accent).clicked() {
                 *deleting = None;
                 out = Some(Row::Remove);
             }
@@ -705,7 +714,8 @@ fn tone_row(
             };
             if removable {
                 let place = slot();
-                if theme::icon_button(ui, place, Icon::Trash, t("Xóa âm"), MUTED).clicked() {
+                if theme::icon_button(ui, place, Icon::Trash, t("Xóa âm"), colors().muted).clicked()
+                {
                     *deleting = Some(tone.to_owned());
                     out = None;
                 }
@@ -717,7 +727,7 @@ fn tone_row(
                 } else {
                     (Icon::Play, t("Nghe thử"), Row::Play)
                 };
-                let color = if on { TEXT } else { MUTED };
+                let color = if on { colors().text } else { colors().muted };
                 if theme::icon_button(ui, slot(), icon, name, color).clicked() {
                     out = Some(action);
                 }
@@ -730,7 +740,7 @@ fn tone_row(
             right - left.x - 8.,
             label,
             13.5,
-            if selected { TEXT } else { TEXT.gamma_multiply(0.85) },
+            if selected { colors().text } else { colors().text.gamma_multiply(0.85) },
         );
         out
     })
@@ -749,7 +759,14 @@ mod tests {
         theme::install(&ctx);
         let mut out = ctx.run_ui(Default::default(), |ui| {
             for strong in [0., 0.5, 1.] {
-                theme::digits_weighted(ui.painter(), pos2(50., 50.), "05", 30., strong, TEXT);
+                theme::digits_weighted(
+                    ui.painter(),
+                    pos2(50., 50.),
+                    "05",
+                    30.,
+                    strong,
+                    colors().text,
+                );
             }
         });
         out.textures_delta.clear();

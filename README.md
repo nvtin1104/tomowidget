@@ -21,6 +21,7 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 
 - **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics. Pick from 14 templates, including a big cover, a spinning record, a cassette and lyrics beside the cover, or mix your own from seven wave styles, three seek bars and four backgrounds.
 - **Alarms that keep working.** Alarms ring even when every clock is hidden, as long as TomoWidget is running. Use a built-in sound or upload your own.
+- **Color themes.** Pick from six themes, five dark and one light, on first launch or later in Settings. The app and your widgets change together, and colors you chose yourself stay.
 - **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add a cat, dog, rabbit or bear frame to any clock or timer.
 - **Several screens.** Drag a widget to any monitor. It returns to its place when you reconnect that monitor.
 - **Six languages.** Tiếng Việt, English, Español, 简体中文, 한국어 and 日本語.
@@ -28,7 +29,7 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 ## Get started
 
 1. Download the file for your system from the [latest release](https://github.com/nvtin1104/tomowidget/releases/latest), then install and open it as described below.
-2. The app starts in Vietnamese. To switch, open **Cài đặt** (Settings) at the bottom left and choose a language.
+2. The first time it opens, choose your language and a color theme, then click the button at the bottom. The page starts in Vietnamese. You can change both later in **Settings** at the bottom left.
 3. Click **Add widget** and choose one.
 4. Drag the widget where you want it. Click its gear to customize it.
 

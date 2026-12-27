@@ -1,4 +1,6 @@
-//! Giao diện than chì và trắng ngà: màu, font và các control dùng chung.
+//! Giao diện của app: theme màu, font và các control dùng chung.
+
+mod palette;
 
 use crate::platform::{self, Font, SEGOE_WEIGHT};
 use eframe::egui::{
@@ -8,40 +10,45 @@ use eframe::egui::{
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-pub const BG: Color32 = Color32::from_gray(0x16);
-pub const SIDEBAR: Color32 = Color32::from_gray(0x1E);
-pub const CARD: Color32 = Color32::from_gray(0x23);
-pub const SELECTED: Color32 = Color32::from_gray(0x33);
-pub const TEXT: Color32 = Color32::from_gray(0xDA);
-/// Chữ phụ.
-pub const MUTED: Color32 = Color32::from_gray(0x8F);
-/// Nút chính và công tắc đang bật.
-pub const ACCENT: Color32 = Color32::from_gray(0xD0);
+pub use palette::{Palette, Role, Theme, colors, current, ratio, set_current, with};
+
+/// Màu chữ trên nền tự chọn, không theo theme. Logo cũng dùng hai màu này.
+const DARK: Color32 = Color32::from_gray(0x16);
+const LIGHT: Color32 = Color32::from_gray(0xDA);
 /// Khớp với góc bo mà Windows 11 cắt cho cửa sổ.
 pub const RADIUS: CornerRadius = CornerRadius::same(8);
 const CONTROL_RADIUS: CornerRadius = CornerRadius::same(6);
 
 pub fn hairline() -> Stroke {
-    Stroke::new(1.0, white(24))
+    Stroke::new(1.0, overlay(24))
 }
 
-pub fn white(alpha: u8) -> Color32 {
-    Color32::from_white_alpha(alpha)
+/// Lớp phủ làm nổi lên khỏi nền: trắng ở theme tối, đen ở theme sáng.
+pub fn overlay(alpha: u8) -> Color32 {
+    if colors().light { Color32::from_black_alpha(alpha) } else { Color32::from_white_alpha(alpha) }
 }
 
 pub fn tint(c: Color32, a: f32) -> Color32 {
     c.gamma_multiply(a)
 }
 
+pub fn is_dark(fill: Color32) -> bool {
+    let [r, g, b, _] = fill.to_array().map(f32::from);
+    0.299 * r + 0.587 * g + 0.114 * b <= 128.0
+}
+
 /// Màu chữ đọc được trên nền `fill`: tối hoặc sáng.
 pub fn contrast(fill: Color32) -> Color32 {
-    let [r, g, b, _] = fill.to_array().map(f32::from);
-    if 0.299 * r + 0.587 * g + 0.114 * b > 128.0 { BG } else { TEXT }
+    if is_dark(fill) { LIGHT } else { DARK }
 }
 
 /// Khung nhóm nội dung: nền sáng hơn trang một bậc, viền mảnh.
 pub fn card() -> egui::Frame {
-    egui::Frame::NONE.fill(CARD).stroke(hairline()).corner_radius(RADIUS).inner_margin(12.0)
+    egui::Frame::NONE
+        .fill(colors().card)
+        .stroke(hairline())
+        .corner_radius(RADIUS)
+        .inner_margin(12.0)
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -109,6 +116,7 @@ pub const HAND: egui::CursorIcon = egui::CursorIcon::PointingHand;
 
 pub fn install(ctx: &Context) {
     install_fonts(ctx);
+    // Theme của app tự quyết định sáng hay tối, không theo hệ thống.
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| {
         // Ctrl + lăn chuột để cuộn ngang. egui mặc định dùng Ctrl để phóng to, app không cần.
@@ -116,32 +124,38 @@ pub fn install(ctx: &Context) {
         o.input_options.horizontal_scroll_modifier =
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
     });
+    install_colors(ctx);
+}
+
+/// Gọi lại khi đổi theme.
+pub fn install_colors(ctx: &Context) {
     ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.visuals = if colors().light { egui::Visuals::light() } else { egui::Visuals::dark() };
         let v = &mut style.visuals;
-        v.panel_fill = BG;
-        v.window_fill = CARD;
+        v.panel_fill = colors().bg;
+        v.window_fill = colors().card;
         v.window_stroke = hairline();
         v.window_corner_radius = RADIUS;
         v.menu_corner_radius = RADIUS;
         v.popup_shadow = egui::Shadow::NONE;
-        v.extreme_bg_color = BG;
+        v.extreme_bg_color = colors().bg;
         v.override_text_color = None;
-        v.selection.bg_fill = tint(TEXT, 0.28);
-        v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.selection.bg_fill = tint(colors().text, 0.28);
+        v.selection.stroke = Stroke::new(1.0, colors().text);
         v.interact_cursor = Some(HAND);
         v.slider_trailing_fill = true;
         v.handle_shape = egui::style::HandleShape::Circle;
         let w = &mut v.widgets;
         for (state, fill, line, text) in [
-            (&mut w.noninteractive, 0, 24, MUTED),
-            (&mut w.inactive, 10, 36, TEXT),
-            (&mut w.hovered, 20, 64, TEXT),
-            (&mut w.active, 32, 90, TEXT),
-            (&mut w.open, 20, 64, TEXT),
+            (&mut w.noninteractive, 0, 24, colors().muted),
+            (&mut w.inactive, 10, 36, colors().text),
+            (&mut w.hovered, 20, 64, colors().text),
+            (&mut w.active, 32, 90, colors().text),
+            (&mut w.open, 20, 64, colors().text),
         ] {
-            state.bg_fill = white(fill.max(14));
-            state.weak_bg_fill = white(fill);
-            state.bg_stroke = Stroke::new(1.0, white(line));
+            state.bg_fill = overlay(fill.max(14));
+            state.weak_bg_fill = overlay(fill);
+            state.bg_stroke = Stroke::new(1.0, overlay(line));
             state.fg_stroke = Stroke::new(1.0, text);
             state.corner_radius = CONTROL_RADIUS;
             state.expansion = 0.0;
@@ -227,10 +241,14 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str, accent: Color32) -> Respon
     });
     let t = ui.ctx().animate_bool_responsive(r.id, *on);
     let p = ui.painter();
-    let off = white(if r.hovered() { 60 } else { 40 });
+    let off = overlay(if r.hovered() { 60 } else { 40 });
     p.rect_filled(rect, 10.0, off.lerp_to_gamma(accent, t));
     let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
-    p.circle_filled(pos2(x, rect.center().y), 7.0, TEXT.lerp_to_gamma(contrast(accent), t));
+    p.circle_filled(
+        pos2(x, rect.center().y),
+        7.0,
+        colors().text.lerp_to_gamma(contrast(accent), t),
+    );
     focus_ring(ui, &r);
     r
 }
@@ -247,17 +265,22 @@ pub fn segmented(ui: &mut Ui, current: &str, options: &[(String, String)]) -> Op
 }
 
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    chip_sized(ui, label, selected, 28.0)
+}
+
+/// Như [`chip`], rộng ít nhất `width`.
+pub fn chip_sized(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), body(12.5), Color32::PLACEHOLDER);
-    let size = vec2((galley.size().x + 18.0).max(28.0), 26.0);
+    let size = vec2((galley.size().x + 18.0).max(width), 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     let r = r.on_hover_cursor(HAND);
     r.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     let (fill, line, fg) = match (selected, r.hovered()) {
-        (true, _) => (SELECTED, white(90), TEXT),
-        (false, true) => (white(16), white(60), TEXT),
-        (false, false) => (Color32::TRANSPARENT, white(28), MUTED),
+        (true, _) => (colors().selected, overlay(90), colors().text),
+        (false, true) => (overlay(16), overlay(60), colors().text),
+        (false, false) => (Color32::TRANSPARENT, overlay(28), colors().muted),
     };
     let p = ui.painter();
     p.rect(rect, CONTROL_RADIUS, fill, Stroke::new(1.0, line), StrokeKind::Inside);
@@ -277,25 +300,25 @@ pub fn primary(ui: &mut Ui, label: &str, accent: Color32) -> Response {
 
 /// Nút phụ có nền đặc, dùng khi nằm trên hình.
 pub fn solid_button(label: &str) -> egui::Button<'_> {
-    egui::Button::new(label).fill(CARD)
+    egui::Button::new(label).fill(colors().card)
 }
 
 /// Khối thông báo khi chưa có gì, căn giữa trong `rect`.
 pub fn empty(ui: &Ui, rect: Rect, icon: Icon, title: &str, hint: &str) {
     let p = ui.painter();
     let c = rect.center() - vec2(0., 34.);
-    p.circle(c, 24., CARD, hairline());
-    draw_icon(p, c, 10., icon, MUTED);
+    p.circle(c, 24., colors().card, hairline());
+    draw_icon(p, c, 10., icon, colors().muted);
     let at = c + vec2(0., 36.);
-    let title = text(p, at, Align2::CENTER_TOP, title, semibold(13.5), TEXT);
+    let title = text(p, at, Align2::CENTER_TOP, title, semibold(13.5), colors().text);
     let mut job = egui::text::LayoutJob::simple(
         hint.to_owned(),
         body(12.),
-        MUTED,
+        colors().muted,
         (rect.width() - 24.).min(300.),
     );
     job.halign = egui::Align::Center;
-    p.galley(pos2(at.x, title.bottom() + 4.), p.layout_job(job), MUTED);
+    p.galley(pos2(at.x, title.bottom() + 4.), p.layout_job(job), colors().muted);
 }
 
 /// Thanh trượt kèm ô số. Trả về `true` khi giá trị thực sự đổi.
@@ -319,13 +342,13 @@ pub fn slider(
         ui.spacing_mut().slider_width = width - 65.;
         ui.spacing_mut().interact_size.y = 21.;
         let visuals = ui.visuals_mut();
-        visuals.selection.bg_fill = ACCENT;
-        visuals.widgets.inactive.bg_fill = SELECTED;
-        visuals.widgets.inactive.fg_stroke = Stroke::new(3., ACCENT);
-        visuals.widgets.hovered.bg_fill = ACCENT;
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, TEXT);
-        visuals.widgets.active.bg_fill = ACCENT;
-        visuals.widgets.active.fg_stroke = Stroke::new(2., TEXT);
+        visuals.selection.bg_fill = colors().accent;
+        visuals.widgets.inactive.bg_fill = colors().selected;
+        visuals.widgets.inactive.fg_stroke = Stroke::new(3., colors().accent);
+        visuals.widgets.hovered.bg_fill = colors().accent;
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, colors().text);
+        visuals.widgets.active.bg_fill = colors().accent;
+        visuals.widgets.active.fg_stroke = Stroke::new(2., colors().text);
         if ui.add(slider).hovered() {
             // Ô số bên cạnh có con trỏ riêng, chỉ đổi khi chưa ai đặt.
             ui.output_mut(|o| {
@@ -342,7 +365,7 @@ pub fn slider(
 
 fn focus_ring(ui: &Ui, r: &Response) {
     if r.has_focus() {
-        let ring = Stroke::new(1.0, white(150));
+        let ring = Stroke::new(1.0, overlay(150));
         ui.painter().rect_stroke(r.rect.expand(2.0), 8.0, ring, StrokeKind::Outside);
     }
 }
@@ -353,14 +376,14 @@ fn focus_ring(ui: &Ui, r: &Response) {
 pub fn draw_logo(p: &Painter, c: Pos2, r: f32) {
     use crate::logo::{CORNER, DIAL, HAND, HOUR, MINUTE};
     let tile = Rect::from_center_size(c, Vec2::splat(r * 2.0));
-    p.rect(tile, r * CORNER, BG, Stroke::new(1.0, white(50)), StrokeKind::Outside);
-    p.circle_filled(c, r * DIAL, TEXT);
+    p.rect(tile, r * CORNER, DARK, Stroke::new(1.0, overlay(50)), StrokeKind::Outside);
+    p.circle_filled(c, r * DIAL, LIGHT);
     for (x, y) in [MINUTE, HOUR] {
         let tip = c + vec2(x, y) * r;
-        p.line_segment([c, tip], Stroke::new(r * HAND * 2.0, BG));
-        p.circle_filled(tip, r * HAND, BG);
+        p.line_segment([c, tip], Stroke::new(r * HAND * 2.0, DARK));
+        p.circle_filled(tip, r * HAND, DARK);
     }
-    p.circle_filled(c, r * HAND, BG);
+    p.circle_filled(c, r * HAND, DARK);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -396,9 +419,9 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color
     let r = ui.interact(rect, ui.scope_id().with(name), Sense::click()).on_hover_cursor(HAND);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     if r.hovered() {
-        ui.painter().rect_filled(rect, CONTROL_RADIUS, white(24));
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, overlay(24));
     }
-    let color = if r.hovered() && color == MUTED { TEXT } else { color };
+    let color = if r.hovered() && color == colors().muted { colors().text } else { color };
     draw_icon(ui.painter(), rect.center(), rect.height() * 0.27, icon, color);
     focus_ring(ui, &r);
     r
@@ -406,7 +429,7 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color
 
 pub fn icon_button_inline(ui: &mut Ui, icon: Icon, name: &str) -> Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-    icon_button(ui, rect, icon, name, MUTED)
+    icon_button(ui, rect, icon, name, colors().muted)
 }
 
 /// Icon nét mảnh, `r` là nửa cạnh.

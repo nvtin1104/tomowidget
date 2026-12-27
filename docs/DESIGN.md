@@ -5,6 +5,7 @@ This page describes how TomoWidget 0.3.0 works and what is not done yet. For an 
 - [Architecture](#architecture)
 - [Widget contract](#widget-contract)
 - [Widgets](#widgets)
+- [Color themes](#color-themes)
 - [Configuration](#configuration)
 - [Languages](#languages)
 - [Development](#development)
@@ -22,7 +23,7 @@ TomoWidget is one process with one manager window and one transparent window per
 | Widgets | `src/widget/{clock,music,usage}/` | Behavior and drawing of each widget |
 | Configuration | `src/config.rs` | JSON storage and version upgrades |
 | System calls | `src/platform/{windows,linux}.rs` | Monitors, window styles, blur, fonts, single instance: Win32 or X11. Uses physical pixels. `src/platform/mod.rs` holds the shared part. |
-| Shared UI | `src/theme.rs`, `src/menu.rs`, `src/tray.rs` | Colors, fonts, controls, right-click menu, tray icon |
+| Shared UI | `src/theme.rs`, `src/theme/palette.rs`, `src/menu.rs`, `src/tray.rs` | Color themes, fonts, controls, right-click menu, tray icon |
 | Sound | `src/sound.rs` | Built-in and uploaded alarm sounds |
 | Languages | `src/i18n.rs`, `src/i18n/table.rs` | Translation lookup and strings |
 | Logo | `src/logo.rs`, `build.rs` | One vector logo for the window, the tray, the `.exe` icon and the Linux icon files (`examples/icon.rs`) |
@@ -73,8 +74,9 @@ Stored values that are missing or invalid fall back to their defaults. A templat
 
 1. Implement `Widget` in a new module under `src/widget/`.
 2. Add it to `registry()` in `src/widget/mod.rs`.
-3. Add its card and icon in `src/manager.rs`.
-4. Add its text to `src/i18n/table.rs` in all six languages.
+3. Give its color settings a role with `SettingField::color`, so they follow the theme.
+4. Add its card and icon in `src/manager.rs`.
+5. Add its text to `src/i18n/table.rs` in all six languages.
 
 ## Widgets
 
@@ -163,11 +165,34 @@ Shows the 5-hour and weekly limits as rings or bars, for one tool or several. Th
 
 The tools contact their own servers and send no messages, so this costs no tokens. The widget stays off the desktop until at least one tool is ready, and its customization page lists the remaining steps with commands to run.
 
+## Color themes
+
+There are six themes in `src/theme/palette.rs`: Graphite (the default), Indigo, Amber, Forest, Smoky rose and Paper, which is the only light one. A test requires text to have a contrast of at least 4.5:1 on every background of its theme, and secondary text 3:1. Never change a Graphite color: widgets placed before themes existed depend on them.
+
+The current theme is a global, like the language. App code reads colors from `theme::colors()` and uses `theme::overlay(alpha)` for hover states and thin lines, which is white on dark themes and black on light ones. `theme::contrast(fill)` returns one of two fixed colors and does not depend on the theme.
+
+### Widget colors
+
+A color setting has a role, such as background, text or accent, instead of a fixed default. The theme turns the role into a color. Only changed values are stored, so a new theme applies to every color you have not chosen yourself, and nothing has to be converted.
+
+Colors you chose, or that came from a template, never change. When they would clash with the theme, the widget's other colors come from Graphite instead (`palette_for` in `src/widget/mod.rs`):
+
+- The widget has its own background. If the theme is light and its text is easier to read on that background, the theme's colors are used.
+- The theme is light, and one of the chosen colors has a contrast below 3:1 with the theme's background.
+
+A widget is drawn inside `theme::with(values.palette(), …)`, so parts without a setting, such as clock ticks and hover buttons, match the widget rather than the app.
+
+### First launch
+
+When there is no configuration file yet, the manager window shows a welcome page to choose a language and a theme. Choices apply and are saved immediately. The page returns on the next launch until you click the button at the bottom. With `--tray`, it waits until the window is opened.
+
 ## Configuration
 
 Settings are stored in `%APPDATA%\TomoWidget\config\config.json`, or `~/.config/tomowidget/config.json` on Linux. Set `TOMOWIDGET_CONFIG_DIR` to use another folder for testing. The app still allows only one running copy.
 
 The current format is version 7. Files from versions 2 to 6 are upgraded automatically, and the original is first saved beside it, for example as `config.v6.json`. A file that is damaged or older than version 2 is also saved, then replaced with defaults. Existing backups are never overwritten. A file from an unknown version is left alone and reported as an error.
+
+`theme` and `welcomed` were added without a new version. A file without them means Graphite and a user who does not need the welcome page.
 
 ## Languages
 

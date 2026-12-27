@@ -6,6 +6,7 @@ use crate::i18n::{self, Lang};
 use crate::menu::{self, Menu};
 use crate::platform::{self as win, Instance, Monitor, PxRect, Window};
 use crate::sound::Speaker;
+use crate::theme::{self, Theme};
 use crate::tray::{self, Command};
 use crate::widget::{self, Action, Cx, Values, Widget};
 use eframe::egui::{
@@ -121,6 +122,25 @@ impl Shared {
         lock(&self.config).language = lang.code().to_owned();
         self.dirty.store(true, Relaxed);
         self.relayout.store(true, Relaxed);
+        self.repaint(ctx);
+    }
+
+    pub fn set_theme(&self, ctx: &Context, theme: Theme) {
+        theme::set_current(theme);
+        theme::install_colors(ctx);
+        lock(&self.config).theme = theme.code().to_owned();
+        self.dirty.store(true, Relaxed);
+        self.repaint(ctx);
+    }
+
+    /// Lần mở đầu tiên, chưa bấm "Bắt đầu" ở màn hình chào.
+    pub fn welcoming(&self) -> bool {
+        !lock(&self.config).welcomed
+    }
+
+    pub fn finish_welcome(&self, ctx: &Context) {
+        lock(&self.config).welcomed = true;
+        self.dirty.store(true, Relaxed);
         self.repaint(ctx);
     }
 
@@ -240,7 +260,8 @@ impl App {
             ))
         })?;
         i18n::set_lang(Lang::from_code(&config.language));
-        crate::theme::install(&cc.egui_ctx);
+        theme::set_current(Theme::from_code(&config.theme));
+        theme::install(&cc.egui_ctx);
         let shared = Arc::new(Shared::new(config, path, win::monitors()));
         let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
         instance.on_second_launch(move || {
@@ -368,7 +389,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         if self.lang != i18n::lang() {
             self.lang = i18n::lang();
-            crate::theme::install_fonts(ui.ctx());
+            theme::install_fonts(ui.ctx());
             if let (Some(tray), Ok(menu)) = (&self.tray, tray::menu()) {
                 tray.set_menu(Some(Box::new(menu)));
             }
@@ -532,7 +553,7 @@ impl Host {
         if !self.widget.custom_backdrop(&values) {
             glass(&inner, &values);
         }
-        let size = self.widget.ui(&mut inner, &mut cx);
+        let size = theme::with(values.palette(), || self.widget.ui(&mut inner, &mut cx));
         let hit = cx.hit;
         for action in cx.actions {
             match action {
@@ -736,7 +757,7 @@ pub fn preview(ui: &mut Ui, values: &Values, w: &dyn Widget, area: eframe::egui:
         glass(&child, values);
     }
     cx.pointer = ui.input(|i| i.pointer.latest_pos());
-    let next = w.ui(&mut child, &mut cx);
+    let next = theme::with(values.palette(), || w.ui(&mut child, &mut cx));
     // Vị trí khung phụ thuộc cỡ, nên sai số làm tròn có thể khiến hai lần vẽ không bao giờ bằng nhau.
     if (next - size).abs().max_elem() > 0.01 {
         ui.data_mut(|d| d.insert_temp(key, next));
@@ -874,7 +895,7 @@ mod tests {
         };
         for lang in Lang::ALL {
             app.shared.set_language(&ctx, lang);
-            crate::theme::install(&ctx);
+            theme::install(&ctx);
             let mut texts = Vec::new();
             for _ in 0..2 {
                 let mut frame =
@@ -907,10 +928,80 @@ mod tests {
     }
 
     #[test]
+    fn first_launch_asks_for_language_and_theme() {
+        use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let path = std::env::temp_dir().join(format!("tomo-welcome-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let config = config::load(&path).unwrap();
+        let mut app = App {
+            shared: Arc::new(Shared::new(config, path.clone(), vec![monitor("A", true)])),
+            manager: Default::default(),
+            windows: Default::default(),
+            styled: false,
+            start_hidden: false,
+            tray: None,
+            lang: Lang::Vi,
+        };
+        let shared = app.shared.clone();
+        // Cỡ cửa sổ nhỏ nhất: nút bắt đầu vẫn phải thấy được.
+        let mut draw = |events| {
+            let input = RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 480.))),
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| crate::manager::show(&mut app, ui));
+            frame.textures_delta.clear();
+            let texts = frame.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        let mut click = |name: &str| {
+            draw(vec![]);
+            let texts = draw(vec![]);
+            let found = texts.iter().find(|(t, _)| t == name);
+            let pos = found.unwrap_or_else(|| panic!("Thiếu {name}: {texts:?}")).1.center();
+            assert!(pos.y < 480., "{name}");
+            for pressed in [true, false] {
+                let (button, modifiers) = (PointerButton::Primary, Default::default());
+                draw(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton { pos, button, pressed, modifiers },
+                ]);
+            }
+            draw(vec![]);
+            draw(vec![]).into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+        };
+        let texts = click("Tím xanh");
+        assert_eq!(theme::current(), Theme::Indigo);
+        assert!(!texts.iter().any(|t| t == "Thêm widget"));
+        assert!(click("English").contains(&"Welcome to TomoWidget".to_owned()));
+        // Chưa bấm bắt đầu mà tắt thì lần sau vẫn hỏi, với các lựa chọn đã bấm.
+        shared.save();
+        let saved = config::load(&path).unwrap();
+        assert_eq!((saved.welcomed, saved.theme.as_str()), (false, "indigo"));
+        let texts = click("Get started");
+        assert!(texts.contains(&"Add widget".to_owned()), "{texts:?}");
+        shared.save();
+        assert!(config::load(&path).unwrap().welcomed);
+
+        // Đổi tiếp trong Cài đặt.
+        assert!(click("Settings").contains(&"Color theme".to_owned()));
+        click("Graphite");
+        assert_eq!(theme::current(), Theme::Graphite);
+        assert_eq!(lock(&shared.config).theme, "graphite");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn sidebar_adds_groups_and_removes_items() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let mut app = App {
             shared: Arc::new(Shared::new(
                 Config::default(),
@@ -1069,7 +1160,7 @@ mod tests {
     fn starting_a_hidden_countdown_shows_it() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let mut app = App {
             shared: Arc::new(Shared::new(
                 Config::default(),
@@ -1133,7 +1224,7 @@ mod tests {
     fn limits_stay_off_until_set_up() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let mut app = App {
             shared: Arc::new(Shared::new(
                 Config::default(),
@@ -1205,7 +1296,7 @@ mod tests {
     fn one_ready_app_is_enough_for_a_widget_with_many() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let mut app = App {
             shared: Arc::new(Shared::new(
                 Config::default(),
@@ -1287,7 +1378,7 @@ mod tests {
     fn animal_cards_apply_in_one_click_and_preserve_switches() {
         use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let shared =
             Arc::new(Shared::new(Config::default(), PathBuf::new(), vec![monitor("A", true)]));
         let mut app = App {
@@ -1359,7 +1450,7 @@ mod tests {
     fn manager_lists_items_without_screen_controls() {
         use eframe::egui::{Pos2, RawInput, Rect, Shape};
         let ctx = Context::default();
-        crate::theme::install(&ctx);
+        theme::install(&ctx);
         let mut app = App {
             shared: Arc::new(Shared::new(
                 Config::default(),

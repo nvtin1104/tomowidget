@@ -9,11 +9,11 @@ mod logo;
 pub mod setup;
 mod source;
 
-use super::clock::settings::{color, slider, toggle};
+use super::clock::settings::{slider, toggle};
 use super::{Cx, Manifest, SettingField, SettingGroup, Tick, Values, Widget};
 use super::{settings_button, truncated};
 use crate::i18n::{self, Lang, t, tf};
-use crate::theme;
+use crate::theme::{self, Role};
 use eframe::egui::{Align2, Color32, Galley, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use jiff::civil::Date;
 use jiff::{ToSpan, ZonedDateTime};
@@ -73,9 +73,9 @@ impl Widget for Usage {
                 vec![
                     slider("scale", t("Kích thước"), [0.7, 2.5, 0.05], 1.),
                     SettingField::choice("font", t("Phông chữ số"), theme::DIGIT_FONTS),
-                    color("digits", t("Màu chữ số"), "#DADADA"),
-                    color("label_color", t("Màu chữ"), "#8F8F8F"),
-                    color("accent", t("Màu nhấn"), "#DADADA"),
+                    SettingField::color("digits", t("Màu chữ số"), Role::Text),
+                    SettingField::color("label_color", t("Màu chữ"), Role::Muted),
+                    SettingField::color("accent", t("Màu nhấn"), Role::Accent),
                 ],
             ),
         ]
@@ -332,11 +332,11 @@ pub fn thumbnail(ui: &Ui, area: Rect) {
     let c = area.center();
     let at = c - vec2(0., 28.);
     let font = theme::digits("bahnschrift", 30.);
-    theme::text(&p, at, Align2::CENTER_CENTER, &compact(3_200_000), font, theme::TEXT);
+    theme::text(&p, at, Align2::CENTER_CENTER, &compact(3_200_000), font, theme::colors().text);
     for (i, height) in [16., 27., 11., 34., 22., 40., 30.].into_iter().enumerate() {
         let x = c.x + (i as f32 - 3.) * 17.;
         let bar = Rect::from_min_max(pos2(x - 5., c.y + 46. - height), pos2(x + 5., c.y + 46.));
-        p.rect_filled(bar, 2., if i == 6 { theme::TEXT } else { theme::white(70) });
+        p.rect_filled(bar, 2., if i == 6 { theme::colors().text } else { theme::overlay(70) });
     }
 }
 

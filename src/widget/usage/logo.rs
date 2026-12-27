@@ -16,7 +16,7 @@ fn file(tool: Tool, back: Color32) -> (&'static str, &'static [u8]) {
     }
     match tool {
         Tool::Claude => logo!("claude-code.png"),
-        Tool::Codex if theme::contrast(back) == theme::TEXT => logo!("codex-on-dark.png"),
+        Tool::Codex if theme::is_dark(back) => logo!("codex-on-dark.png"),
         Tool::Codex => logo!("codex-on-light.png"),
         Tool::Antigravity => logo!("antigravity.png"),
     }
