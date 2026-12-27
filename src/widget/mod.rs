@@ -5,6 +5,7 @@
 
 pub mod clock;
 pub mod music;
+pub mod share;
 pub mod usage;
 
 use crate::i18n::t;

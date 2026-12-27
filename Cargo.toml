@@ -24,6 +24,11 @@ serde_json = "1.0.157"
 tray-icon = { version = "0.29.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 memchr = "2.8.4"
+# Chia sẻ file: đọc yêu cầu HTTP, mã liên kết ngẫu nhiên, mã QR và mã kiểm tra trong file zip.
+crc32fast = "1.5.6"
+getrandom = "0.4.4"
+httparse = "1.10.1"
+qrcodegen = "1.8.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = [
@@ -37,6 +42,9 @@ windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
@@ -50,6 +58,7 @@ windows = { version = "0.101.0", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
 eframe = { version = "0.38.1", default-features = false, features = ["x11"] }
+if-addrs = "0.16.0"
 fontdb = { version = "0.23.0", default-features = false, features = ["fontconfig", "fs", "std"] }
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] }
