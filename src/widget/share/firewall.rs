@@ -8,10 +8,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Tham số của bản chạy bằng quyền quản trị: chỉ thêm luật tường lửa rồi thoát.
+#[cfg(windows)]
 pub const ALLOW_ARG: &str = "--allow-firewall";
 const AGAIN: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(windows), expect(dead_code, reason = "chỉ Windows đọc được tường lửa"))]
 pub enum Wall {
     /// Chưa đọc được, hoặc hệ điều hành này không cho đọc.
     #[default]

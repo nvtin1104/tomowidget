@@ -195,7 +195,6 @@ fn help(ui: &mut Ui, view: &View) {
 }
 
 fn wall(ui: &mut Ui, view: &View) {
-    let state = firewall::look(ui.ctx());
     if !cfg!(windows) {
         step(ui, 2, t("Mở cổng trong tường lửa"), false);
         let port = if let Door::Open(port) = view.door { port } else { 47820 };
@@ -204,6 +203,7 @@ fn wall(ui: &mut Ui, view: &View) {
         });
         return;
     }
+    let state = firewall::look(ui.ctx());
     let open = state == Wall::Open || view.reached;
     step(ui, 2, t("Cho TomoWidget qua tường lửa Windows"), open);
     if open {
