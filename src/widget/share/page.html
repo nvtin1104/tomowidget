@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="{{scheme}}">
+<meta name="theme-color" content="{{bg}}">
+<meta name="robots" content="noindex">
+<title>TomoWidget</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style nonce="{{nonce}}">
+:root {
+  {{colors}}
+  --ease: cubic-bezier(.2, .8, .3, 1);
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html { background: var(--bg); color: var(--text); }
+body {
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+main { max-width: 560px; min-height: 100vh; margin: 0 auto; padding: 16px 16px 24px; display: flex; flex-direction: column; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+header { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+header b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); transition: background .3s; flex: none; }
+.on .dot { background: var(--accent); }
+#name { color: var(--muted); min-height: 44px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#orbit { position: relative; width: min(78vw, 300px); height: min(78vw, 300px); margin: 12px auto 0; flex: none; }
+#orbit > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
+#path { stroke: var(--faint); stroke-width: 1.5; opacity: .55; stroke-dasharray: 2 7; stroke-linecap: round; }
+#ring { stroke: var(--accent); stroke-width: 5; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 0 0; opacity: 0; transition: stroke-dashoffset .25s linear, opacity .3s; }
+.moving #ring { opacity: 1; }
+#sat { transform-origin: 0 0; transform: rotate(-38deg); }
+#sat circle { fill: var(--bg); stroke: var(--muted); stroke-width: 2; transition: stroke .3s, fill .3s; }
+.on #sat circle { stroke: var(--accent); fill: var(--accent); }
+.moving #sat { animation: turn 5s linear infinite; }
+.asking #sat { animation: turn 2.4s linear infinite; }
+@keyframes turn { from { transform: rotate(-38deg); } to { transform: rotate(322deg); } }
+#core {
+  position: absolute; inset: 21%; border-radius: 50%; background: var(--card); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  border: 1.5px solid var(--line); cursor: pointer; font-weight: 600;
+  transition: transform .25s var(--ease), border-color .25s, background .25s; user-select: none; -webkit-user-select: none;
+}
+#core svg { width: 38px; height: 38px; stroke-width: 1.5; color: var(--accent); transition: transform .3s var(--ease); }
+#core:active { transform: scale(.95); }
+.over #core { transform: scale(1.13); border-color: var(--accent); background: var(--selected); }
+.over #core svg { transform: translateY(-4px); }
+.off #core { pointer-events: none; color: var(--muted); }
+#pick { position: absolute; inset: 40%; width: 1px; height: 1px; opacity: 0; }
+#pick:focus-visible + #core { outline: 2px solid var(--accent); outline-offset: 4px; }
+.off #core svg { color: var(--faint); }
+.wave { position: absolute; inset: 21%; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; }
+.fly { position: fixed; width: 34px; height: 42px; border-radius: 6px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; pointer-events: none; z-index: 5; }
+.fly svg { width: 18px; height: 18px; }
+
+#say { text-align: center; color: var(--muted); margin: 14px auto 0; min-height: 22px; max-width: 420px; text-wrap: balance; }
+#say.big { color: var(--text); font-size: 18px; }
+#act { display: block; margin: 16px auto 0; padding: 0 26px; min-height: 48px; border-radius: 24px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+#act:active, .get:active, #all:active { opacity: .75; }
+.note { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+
+h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 26px 2px 8px; }
+ul { list-style: none; padding: 0; }
+li { display: flex; align-items: center; gap: 12px; background: var(--card); border-radius: 12px; padding: 8px; margin-bottom: 8px; min-height: 64px; position: relative; overflow: hidden; }
+.bare { background: none; padding: 0; min-height: 0; border-radius: 0; }
+.look { position: relative; width: 48px; height: 48px; border-radius: 8px; background: var(--selected); color: var(--muted); display: grid; place-items: center; flex: none; overflow: hidden; }
+.look img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.what { flex: 1; min-width: 0; }
+.what strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-weight: 500; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere; }
+.what small { color: var(--muted); font-size: 14px; }
+.what small.bad { color: var(--text); }
+.get { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); flex: none; text-decoration: none; }
+.done .get { color: var(--muted); }
+.gone { opacity: .55; }
+.bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .25s linear; }
+#all, .all { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; border-radius: 12px; border: 1.5px solid var(--line); color: var(--accent); font-weight: 600; text-decoration: none; margin-bottom: 8px; }
+.none { color: var(--muted); padding: 4px 2px; }
+footer { margin-top: auto; padding-top: 28px; text-align: center; }
+footer button { color: var(--muted); min-height: 44px; padding: 0 16px; }
+
+dialog { border: 0; padding: 0; background: none; color: #fff; width: 100vw; height: 100vh; max-width: none; max-height: none; }
+dialog::backdrop { background: rgba(0, 0, 0, .88); }
+dialog > div { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
+dialog img { max-width: 100%; max-height: calc(100vh - 130px); object-fit: contain; border-radius: 6px; }
+dialog button { min-height: 44px; padding: 0 22px; border-radius: 22px; background: rgba(255, 255, 255, .16); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13 3v6h6"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1"/></symbol>
+</svg>
+<main class="off">
+  <header><span class="dot"></span><b id="host">TomoWidget</b><button id="name" hidden></button></header>
+  <section id="orbit">
+    <svg viewBox="-150 -150 300 300" aria-hidden="true">
+      <circle id="path" r="130"/><circle id="ring" r="130" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+      <g id="sat"><circle cx="130" r="9"/></g>
+    </svg>
+    <input id="pick" type="file" multiple>
+    <label id="core" for="pick"><svg class="i" aria-hidden="true"><use href="#link"/></svg><span></span></label>
+  </section>
+  <p id="say" role="status"></p>
+  <button id="act" hidden></button>
+  <p id="browser" class="note" hidden></p>
+  <section id="out" hidden><h2></h2><ul></ul></section>
+  <section id="in" hidden><h2></h2><ul></ul><p class="none"></p></section>
+  <footer hidden><button id="leave"></button></footer>
+</main>
+<dialog id="photo"><div><img alt=""><span></span><button></button></div></dialog>
+<script nonce="{{nonce}}">
+'use strict';
+const T = {{strings}};
+const CHUNK = 8 * 1024 * 1024;
+const $ = (s, from) => (from || document).querySelector(s);
+const main = $('main'), core = $('#core'), pick = $('#pick'), say = $('#say'), act = $('#act');
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !Element.prototype.animate;
+const icon = name => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  svg.setAttribute('class', 'i');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#' + name);
+  svg.append(use);
+  return svg;
+};
+const make = (tag, name, ...inside) => {
+  const el = document.createElement(tag);
+  if (name) el.className = name;
+  el.append(...inside);
+  return el;
+};
+const size = n => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  for (; n >= 1000 && i < 4; i++) n /= 1024;
+  return n.toLocaleString(document.documentElement.lang, { maximumFractionDigits: i > 1 && n < 100 ? 1 : 0 }) + ' ' + units[i];
+};
+
+// ---------------------------------------------------------------- máy này là máy gì
+
+function me() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPod/.test(ua)) return ['iPhone', 'phone'];
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return ['iPad', 'tablet'];
+  if (/Android/.test(ua)) {
+    const model = (/Android[^;)]*; ([^;)]+?)(?: Build\/[^;)]*)?[;)]/.exec(ua) || [])[1] || '';
+    const known = model && !/^(K|Mobile|Tablet|wv|rv.*)$/.test(model);
+    return [known ? model : 'Android', /Mobile/.test(ua) ? 'phone' : 'tablet'];
+  }
+  const system = [['Windows', 'Windows'], ['Macintosh', 'Mac'], ['CrOS', 'Chromebook']].find(s => ua.includes(s[0]));
+  return [system ? system[1] : 'Linux', 'computer'];
+}
+const [plain, kind] = me();
+let name = plain;
+try { name = localStorage.getItem('tomo-name') || plain; } catch (e) { /* chế độ riêng tư không cho nhớ */ }
+
+// ---------------------------------------------------------------- nói chuyện với máy tính
+
+async function call(method, path, body, patience) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), patience || 30000);
+  try {
+    return await fetch('/api/1/' + path, {
+      method, signal: stop.signal, cache: 'no-store', headers: { 'X-Tomo': '1' },
+      body: body && JSON.stringify(body),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let linked = false, online = false, round = 0;
+
+function status(look, text, button, big) {
+  main.className = look;
+  say.textContent = text || '';
+  say.classList.toggle('big', !!big);
+  act.hidden = !button;
+  act.textContent = button || '';
+}
+
+function centre(name, text) {
+  $('use', core).setAttribute('href', '#' + name);
+  $('span', core).textContent = text;
+}
+
+function outside(text, button) {
+  linked = false;
+  round++;
+  centre('link', '');
+  for (const s of ['#in', '#out', 'footer', '#name']) $(s).hidden = true;
+  status('off', text, button, true);
+}
+
+async function join(code) {
+  const mine = ++round;
+  centre('link', '');
+  status('off asking', T.connecting);
+  let ask;
+  while (mine === round) {
+    let answer, body;
+    try {
+      answer = await call('POST', 'pair', ask ? { ask } : { name, kind, code });
+      body = await answer.json();
+    } catch (e) {
+      status('off asking', T.lost);
+      await sleep(1500);
+      continue;
+    }
+    if (mine !== round) return;
+    if (answer.status === 200) return enter();
+    if (answer.status !== 202) {
+      const text = { code: T.expired, refused: T.refused, wait: T.wait, crowded: T.crowded }[body.error];
+      return outside(text || T.lost, body.error === 'code' ? T.connect : T.again);
+    }
+    ask = body.ask;
+    status('off asking', T.allow, '', true);
+  }
+}
+
+function enter() {
+  linked = true;
+  const mine = ++round;
+  centre('up', T.send);
+  $('footer').hidden = $('#in').hidden = $('#name').hidden = false;
+  $('#out').hidden = !groups.length;
+  connection(true);
+  pulse();
+  listen(mine);
+  pump();
+}
+
+function connection(on) {
+  online = on;
+  main.classList.toggle('off', !linked);
+  main.classList.toggle('on', on);
+  main.classList.remove('asking');
+  act.hidden = true;
+  say.classList.remove('big');
+  tell();
+}
+
+function tell() {
+  if (!linked) return;
+  const sending = groups.some(g => !g.over);
+  say.textContent = !online ? T.lost : sending ? T.keep : matchMedia('(pointer: coarse)').matches ? T.tap : T.drag;
+}
+
+let wake = () => {};
+async function listen(mine) {
+  let since = 0, misses = 0;
+  while (linked && mine === round) {
+    try {
+      const answer = await Promise.race([call('GET', 'state?since=' + since), new Promise((_, no) => { wake = no; })]);
+      if (mine !== round) return;
+      if (answer.status === 401) return outside(T.unlinked, T.connect);
+      if (!answer.ok) throw 0;
+      const state = await answer.json();
+      misses = 0;
+      since = state.version;
+      if (!online) connection(true);
+      show(state);
+    } catch (e) {
+      if (++misses > 1) connection(false);
+      await sleep(Math.min(700 * misses, 5000));
+    }
+  }
+}
+// Điện thoại ngủ dậy thì yêu cầu cũ thường đã chết mà trình duyệt chưa biết.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(0); });
+
+// ---------------------------------------------------------------- file từ máy tính
+
+const items = new Map();
+let first = true;
+
+function show(state) {
+  $('#host').textContent = state.host;
+  $('#name').textContent = name = state.you;
+  const all = [], fresh = [], used = new Set();
+  for (const offer of state.offers.slice().reverse()) {
+    const left = offer.rows.filter(row => !row.gone).length;
+    if (left > 1) all.push(bundle(offer.id, left));
+    offer.rows.forEach((row, i) => {
+      const key = offer.id + '/' + i, look = (row.gone ? 'gone' : row.done ? 'done' : '');
+      used.add(key);
+      let item = items.get(key);
+      if (!item) fresh.push(item = make('li'));
+      // Chỉ dựng lại khi có gì đổi, để ảnh nhỏ không nháy.
+      if (item.look !== look) fill(item, offer.id, i, row);
+      item.look = item.className = look;
+      items.set(key, item);
+      all.push(item);
+    });
+  }
+  for (const key of items.keys()) if (!used.has(key)) items.delete(key);
+  $('#in ul').replaceChildren(...all);
+  $('#in .none').hidden = all.length > 0;
+  if (!first && fresh.length) {
+    pulse();
+    fresh.slice(0, 8).forEach(drop);
+  }
+  first = false;
+}
+
+function bundle(id, count) {
+  const link = make('a', 'all', icon('down'), T.all.replace('{}', count));
+  link.href = '/api/1/get/' + id + '/all';
+  link.setAttribute('download', '');
+  return make('li', 'bare', link);
+}
+
+function fill(item, id, i, row) {
+  const url = '/api/1/get/' + id + '/' + i;
+  const look = make('button', 'look', icon(row.folder ? 'folder' : 'file'));
+  const about = row.gone ? T.gone : (row.done ? T.got + ' · ' : '') + size(row.size);
+  let end;
+  if (row.gone) {
+    end = dismiss(() => call('POST', 'cancel', { id }).catch(() => {}));
+  } else {
+    end = make('a', 'get', icon(row.done ? 'check' : 'down'));
+    end.href = url;
+    end.setAttribute('download', '');
+    end.setAttribute('aria-label', T.download + ' ' + row.name);
+  }
+  if (row.image && !row.gone) {
+    const image = make('img');
+    image.loading = 'lazy';
+    image.alt = '';
+    image.onload = () => look.firstChild !== image && look.firstChild.remove();
+    image.src = url + '?view=1';
+    look.append(image);
+    look.setAttribute('aria-label', row.name);
+    look.onclick = () => enlarge(image.src);
+  } else {
+    look.disabled = true;
+  }
+  item.replaceChildren(look, make('div', 'what', make('strong', '', row.name), make('small', '', about)), end);
+}
+
+function dismiss(done) {
+  const button = make('button', 'get', icon('close'));
+  button.setAttribute('aria-label', T.cancel);
+  button.onclick = done;
+  return button;
+}
+
+function enlarge(url) {
+  const box = $('#photo');
+  if (!box.showModal) return void window.open(url);
+  $('img', box).src = url;
+  box.showModal();
+}
+$('#photo').onclick = e => { if (e.target.tagName !== 'IMG') $('#photo').close(); };
+
+// ---------------------------------------------------------------- file gửi lên
+
+const groups = [];
+let queue = [], pumping = false;
+
+async function add(files) {
+  files = files.filter(f => f.file);
+  if (!linked || !files.length) return;
+  fly(files.length);
+  const group = { files: files.length, name: files.length > 1 ? T.count.replace('{}', files.length) : files[0].file.name, total: 0, over: '', jobs: [] };
+  group.folder = (files[0].path || '').split('/')[0];
+  if (group.folder && files.every(f => (f.path || '').startsWith(group.folder + '/'))) group.name = group.folder;
+  for (const f of files) group.total += f.file.size;
+  groups.unshift(group);
+  for (const old of groups.filter(g => g.over).slice(2)) remove(old);
+  draw(group);
+  tell();
+  // Câu trả lời lạc mất thì hỏi lại bằng cùng khóa, máy tính sẽ không tạo thêm lượt nữa.
+  const key = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const about = files.map(f => ({ name: f.file.name, size: f.file.size, time: f.file.lastModified || undefined, path: f.path || undefined }));
+  for (let wait = 500; ; wait = Math.min(wait * 2, 8000)) {
+    try {
+      const answer = await call('POST', 'send', { key, files: about });
+      if (answer.status === 401) return finish(group, T.stopped);
+      if (!answer.ok) return finish(group, T.many);
+      const { batch, ids } = await answer.json();
+      group.batch = batch;
+      group.jobs = files.map((f, i) => ({ group, file: f.file, id: ids[i], at: null, sent: 0 }));
+      break;
+    } catch (e) {
+      await sleep(wait);
+    }
+  }
+  queue.push(...group.jobs);
+  draw(group);
+  pump();
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (linked && queue.length) {
+    const job = queue[0];
+    await upload(job);
+    if (!linked && !job.group.over) break;
+    queue = queue.filter(j => j !== job && !j.group.over);
+  }
+  pumping = false;
+  tell();
+}
+
+async function upload(job) {
+  const group = job.group;
+  let wait = 0, stuck = 0;
+  while (!group.over && linked) {
+    try {
+      let answer;
+      if (job.at === null) {
+        answer = await call('GET', 'files/' + job.id);
+      } else {
+        const from = job.at;
+        answer = await put(job, job.file.slice(from, from + CHUNK));
+        stuck = 0;
+      }
+      if (answer.status === 401) return outside(T.unlinked, T.connect);
+      if (answer.status === 410 || answer.status === 404) return finish(group, T.stopped);
+      const body = await answer.json();
+      if (answer.status === 507) return finish(group, body.error === 'full' ? T.full : T.folder);
+      group.asking = !!body.ask;
+      if (body.done) {
+        job.sent = job.file.size;
+        job.over = true;
+        if (group.jobs.every(j => j.over)) return finish(group, T.sent, true);
+        return draw(group);
+      }
+      if (body.at === undefined) throw 0;
+      job.at = body.ask || body.busy ? null : body.at;
+      job.sent = body.at;
+      wait = 0;
+      group.broken = false;
+      draw(group);
+      if (job.at === null) await sleep(1000);
+    } catch (e) {
+      // Đứt mạng giữa chừng: hỏi lại máy tính đã nhận tới đâu rồi gửi tiếp. Nếu mạng vẫn tốt mà gửi
+      // hỏng mãi thì lỗi là ở file.
+      if (job.at !== null && ++stuck > 2 && !(await readable(job.file))) {
+        call('POST', 'cancel', { id: group.batch }).catch(() => {});
+        return finish(group, T.unreadable);
+      }
+      job.at = null;
+      wait = Math.min(wait * 2 || 500, 8000);
+      group.broken = true;
+      draw(group);
+      await sleep(wait);
+    }
+  }
+}
+
+function put(job, blob) {
+  return new Promise((done, failed) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/1/files/' + job.id + '?at=' + job.at);
+    x.setRequestHeader('X-Tomo', '1');
+    x.timeout = 120000;
+    x.upload.onprogress = e => {
+      job.sent = job.at + e.loaded;
+      draw(job.group);
+    };
+    x.onload = () => done({ status: x.status, json: async () => JSON.parse(x.responseText) });
+    x.onerror = x.ontimeout = x.onabort = () => failed(0);
+    job.group.request = x;
+    x.send(blob);
+  });
+}
+
+const readable = file => new Promise(done => {
+  const reader = new FileReader();
+  reader.onload = () => done(true);
+  reader.onerror = () => done(false);
+  reader.readAsArrayBuffer(file.slice(0, 1));
+});
+
+function finish(group, text, good) {
+  group.over = text;
+  group.good = good;
+  draw(group);
+  tell();
+  if (good) celebrate();
+}
+
+function draw(group) {
+  if (!group.item) {
+    group.bar = make('div', 'bar');
+    group.about = make('small');
+    group.title = make('strong');
+    group.item = make('li', '', make('div', 'look', icon(group.folder ? 'folder' : 'file')), make('div', 'what', group.title, group.about), group.bar);
+    group.cross = dismiss(() => {
+      if (group.over) return remove(group);
+      finish(group, T.stopped);
+      if (group.request) group.request.abort();
+      if (group.batch) call('POST', 'cancel', { id: group.batch }).catch(() => {});
+    });
+    group.item.append(group.cross);
+    $('#out ul').prepend(group.item);
+    $('#out').hidden = false;
+  }
+  const sent = group.jobs.reduce((all, job) => all + Math.min(job.sent, job.file.size), 0);
+  const part = group.good ? 1 : group.total ? sent / group.total : 0;
+  group.sent = sent;
+  group.title.textContent = group.name;
+  group.bar.style.width = (group.over ? 0 : part * 100) + '%';
+  group.about.textContent = group.over ? group.over + (group.good ? ' · ' + size(group.total) : '')
+    : group.asking ? T.accept : group.broken ? T.lost : size(sent) + ' / ' + size(group.total);
+  group.about.className = group.over && !group.good ? 'bad' : '';
+  const active = groups.filter(g => !g.over);
+  const total = active.reduce((all, g) => all + g.total, 0), done = active.reduce((all, g) => all + (g.sent || 0), 0);
+  main.classList.toggle('moving', active.length > 0);
+  $('#ring').style.strokeDashoffset = 100 - (total ? Math.max(done / total, .01) * 100 : 1);
+}
+
+function remove(group) {
+  groups.splice(groups.indexOf(group), 1);
+  group.item.remove();
+  $('#out').hidden = !groups.length;
+}
+
+window.addEventListener('beforeunload', e => { if (groups.some(g => !g.over)) e.preventDefault(); });
+
+// ---------------------------------------------------------------- chọn và kéo thả
+
+pick.onchange = () => {
+  add([...pick.files].map(file => ({ file })));
+  pick.value = '';
+};
+let over = 0;
+const hover = on => main.classList.toggle('over', on && linked);
+const carries = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter', e => { if (carries(e)) { e.preventDefault(); over++; hover(true); } });
+addEventListener('dragover', e => { if (carries(e)) e.preventDefault(); });
+addEventListener('dragleave', e => { if (carries(e) && --over <= 0) { over = 0; hover(false); } });
+addEventListener('drop', async e => {
+  if (!carries(e)) return;
+  e.preventDefault();
+  over = 0;
+  hover(false);
+  add(await dropped(e.dataTransfer));
+});
+addEventListener('paste', e => add([...e.clipboardData.files].map(file => ({ file }))));
+
+async function dropped(data) {
+  const entries = [...data.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return [...data.files].map(file => ({ file }));
+  const files = [];
+  const walk = async (entry, path) => {
+    if (entry.isFile) {
+      const file = await new Promise((yes, no) => entry.file(yes, no));
+      files.push({ file, path: path && path + file.name });
+      return;
+    }
+    const reader = entry.createReader();
+    for (;;) {
+      const some = await new Promise((yes, no) => reader.readEntries(yes, no));
+      if (!some.length) return;
+      for (const one of some) await walk(one, path + entry.name + '/');
+    }
+  };
+  for (const entry of entries) await walk(entry, '').catch(() => {});
+  return files;
+}
+
+// ---------------------------------------------------------------- chuyển động
+
+function pulse() {
+  if (still) return;
+  const wave = make('div', 'wave');
+  $('#orbit').append(wave);
+  wave.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.75)', opacity: 0 }], { duration: 700, easing: 'ease-out' }).onfinish = () => wave.remove();
+}
+
+function fly(count) {
+  if (still) return;
+  const to = core.getBoundingClientRect();
+  const x = to.left + to.width / 2 - 17, y = to.top + to.height / 2 - 21;
+  for (let i = 0; i < Math.min(count, 5); i++) {
+    const paper = make('div', 'fly', icon('file'));
+    paper.style.left = x + 'px';
+    paper.style.top = y + 'px';
+    document.body.append(paper);
+    const side = (i % 2 ? 1 : -1) * (30 + 22 * i), tilt = side / 3;
+    paper.animate([
+      { transform: `translate(${side}px, ${innerHeight - y}px) rotate(${tilt}deg)`, opacity: 0 },
+      { transform: `translate(${side * 1.2}px, ${(innerHeight - y) * .35}px) rotate(${-tilt}deg)`, opacity: 1, offset: .55 },
+      { transform: 'translate(0, 0) scale(.3)', opacity: .2 },
+    ], { duration: 620, delay: i * 80, easing: 'cubic-bezier(.4, 0, .3, 1)', fill: 'both' }).onfinish = () => {
+      paper.remove();
+      core.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.07)' }, { transform: 'scale(1)' }], 220);
+    };
+  }
+}
+
+function drop(item, i) {
+  if (still) return;
+  const from = core.getBoundingClientRect(), to = item.getBoundingClientRect();
+  const y = from.top + from.height / 2 - to.top - to.height / 2;
+  item.animate([
+    { transform: `translateY(${y}px) scale(.2)`, opacity: 0 },
+    { transform: 'translateY(0) scale(1)', opacity: 1 },
+  ], { duration: 520, delay: i * 60, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'backwards' });
+}
+
+let party;
+function celebrate() {
+  pulse();
+  clearTimeout(party);
+  centre('check', T.sent);
+  party = setTimeout(() => { if (linked) centre('up', T.send); }, 1600);
+}
+
+// ---------------------------------------------------------------- bắt đầu
+
+$('#in h2').textContent = T.inbox;
+$('#in .none').textContent = T.empty;
+$('#out h2').textContent = T.outbox;
+$('#leave').textContent = T.leave;
+$('#photo span').textContent = T.hold;
+$('#photo button').textContent = T.close;
+$('#name').onclick = async () => {
+  const wanted = (prompt(T.rename, name) || '').trim();
+  if (!wanted) return;
+  try { localStorage.setItem('tomo-name', wanted); } catch (e) { /* chế độ riêng tư không cho nhớ */ }
+  name = wanted;
+  $('#name').textContent = wanted;
+  call('POST', 'name', { name: wanted }).catch(() => {});
+};
+$('#leave').onclick = async () => {
+  if (groups.some(g => !g.over) && !confirm(T.leave + '?')) return;
+  call('POST', 'leave', {}).catch(() => {});
+  outside(T.unlinked, T.connect);
+};
+act.onclick = () => join();
+if (/Zalo|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(navigator.userAgent)) {
+  $('#browser').textContent = T.browser;
+  $('#browser').hidden = false;
+}
+
+async function start() {
+  const code = (/[#&]c=(\w+)/.exec(location.hash) || [])[1];
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  if (code) return join(code);
+  centre('link', '');
+  status('off asking', T.connecting);
+  try {
+    const answer = await call('GET', 'state');
+    if (answer.ok) return enter();
+  } catch (e) { /* báo ở dưới */ }
+  outside(T.scan, T.connect);
+}
+// Quét mã mới trong lúc trang đang mở thì trình duyệt chỉ đổi phần sau dấu #.
+addEventListener('hashchange', () => { if (location.hash) start(); });
+start();
+</script>
+</body>
+</html>

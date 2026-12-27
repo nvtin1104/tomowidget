@@ -278,7 +278,7 @@ pub fn hub() -> &'static Arc<Hub> {
 }
 
 /// Chuỗi ngẫu nhiên, mỗi ký tự 5 bit. Bảng chữ bỏ I, L, O, U vì dễ đọc nhầm.
-fn secret(len: usize) -> String {
+pub fn secret(len: usize) -> String {
     let mut bytes = vec![0; len];
     getrandom::fill(&mut bytes).expect("hệ thống không có nguồn số ngẫu nhiên");
     let letters = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

@@ -50,10 +50,12 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
         ("POST", ["send"]) => {
             #[derive(Deserialize)]
             struct Sending {
+                #[serde(default)]
+                key: String,
                 files: Vec<Declared>,
             }
-            let sending: Sending = r.json()?;
-            let (batch, ids, ask) = hub.declare(device, &sending.files).ok_or(413_u16)?;
+            let Sending { key, files } = r.json()?;
+            let (batch, ids, ask) = hub.declare(device, &key, &files).ok_or(413_u16)?;
             Ok(Response::json(200, &json!({ "batch": batch, "ids": ids, "ask": ask })))
         }
         ("GET", ["files", id]) => Ok(match hub.received(device, number(id)?) {
@@ -666,9 +668,12 @@ mod tests {
         desk.hub.accept(desk.hub.view().tiles[0].id, false);
         assert_eq!(phone.get(&format!("/api/1/files/{}", ids[0])).status, 410);
 
-        // Máy kia tự hủy.
+        // Máy kia tự hủy. Hỏi lại cùng một khóa thì không thành hai lượt.
         desk.wish(false);
-        let batch = phone.post("/api/1/send", &json!({ "files": files })).json()["batch"].clone();
+        let again = json!({ "key": "k", "files": files });
+        let batch = phone.post("/api/1/send", &again).json()["batch"].clone();
+        assert_eq!(phone.post("/api/1/send", &again).json()["batch"], batch);
+        assert_eq!(desk.hub.view().tiles.len(), 1);
         assert_eq!(phone.post("/api/1/cancel", &json!({ "id": batch })).status, 204);
         assert!(desk.hub.view().tiles.is_empty());
     }
@@ -878,5 +883,49 @@ mod tests {
         assert_eq!(range("bytes=0-1,4-5", 10), None);
         assert_eq!(range("chars=0-1", 10), None);
         assert_eq!(range("bytes=x-", 10), None);
+    }
+
+    /// Mở trang web để xem bằng trình duyệt thật, có vài file mẫu. Chạy riêng bằng `--ignored`.
+    #[test]
+    #[ignore = "chờ người mở trình duyệt"]
+    fn serve_the_page() {
+        let desk = Desk::new("page");
+        let server =
+            Server::start(([127, 0, 0, 1], 47899).into(), handler(desk.hub.clone())).unwrap();
+        desk.hub.open_for_tests(server.at);
+        std::fs::write(desk.temp.0.join("Hợp đồng thuê nhà 2026.pdf"), [7; 90_000]).unwrap();
+        let logo = crate::logo::rgba(400);
+        image::save_buffer(
+            desk.temp.0.join("Đà Lạt.png"),
+            &logo,
+            400,
+            400,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        desk.hub.invite();
+        eprintln!("{}", desk.hub.view().link.unwrap().url);
+        let end = std::time::Instant::now() + Duration::from_secs(1800);
+        let mut known = 0;
+        while std::time::Instant::now() < end && !desk.temp.0.join("dừng").exists() {
+            std::thread::sleep(Duration::from_millis(250));
+            desk.hub.tidy();
+            let view = desk.hub.view();
+            if view.peers.len() > known {
+                let files = ["Hợp đồng thuê nhà 2026.pdf", "Đà Lạt.png"];
+                let paths: Vec<_> = files.iter().map(|name| desk.temp.0.join(name)).collect();
+                desk.hub.offer(&paths, view.peers.last().unwrap().id);
+            }
+            known = view.peers.len();
+            if view.link.is_none() {
+                desk.hub.invite();
+                eprintln!("{}", desk.hub.view().link.unwrap().url);
+            }
+            if let Some(guest) = view.guests.first() {
+                eprintln!("cho {} vào", guest.name);
+                std::thread::sleep(Duration::from_secs(2));
+                desk.hub.answer(guest.id, true);
+            }
+        }
     }
 }

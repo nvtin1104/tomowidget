@@ -75,7 +75,12 @@ fn row(key: &str) -> Option<&'static [&'static str; 6]> {
 
 /// Dịch một chuỗi.
 pub fn t(key: &'static str) -> &'static str {
-    match lang() {
+    translate(lang(), key)
+}
+
+/// Dịch sang một ngôn ngữ khác ngôn ngữ của app, ví dụ cho trang web mở ở điện thoại.
+pub fn translate(lang: Lang, key: &'static str) -> &'static str {
+    match lang {
         Lang::Vi => key,
         lang => row(key).map_or(key, |row| row[lang as usize]),
     }

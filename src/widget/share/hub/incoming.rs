@@ -80,6 +80,8 @@ pub enum Thumb {
 pub struct Arrival {
     pub id: Id,
     pub from: Option<Id>,
+    /// Máy kia tự đặt, để hỏi lại mà không tạo thêm lượt mới.
+    key: String,
     pub sender: String,
     name: String,
     folder: bool,
@@ -101,6 +103,7 @@ impl Arrival {
         Self {
             id,
             from: None,
+            key: String::new(),
             sender,
             name: name.to_string_lossy().into_owned(),
             folder: first.is_some_and(|p| p.is_dir()),
@@ -214,7 +217,12 @@ impl Arrival {
 
 impl Hub {
     /// Máy kia báo sắp gửi những file này. Trả về mã của từng file, và có phải chờ đồng ý không.
-    pub fn declare(&self, device: Id, files: &[Declared]) -> Option<(Id, Vec<Id>, bool)> {
+    pub fn declare(
+        &self,
+        device: Id,
+        key: &str,
+        files: &[Declared],
+    ) -> Option<(Id, Vec<Id>, bool)> {
         if files.is_empty() || files.len() > MOST_PARTS {
             return None;
         }
@@ -240,6 +248,11 @@ impl Hub {
         }
         self.change(|state| {
             let sender = state.device(device)?.name.clone();
+            let same = |a: &&Arrival| a.from == Some(device) && !key.is_empty() && a.key == key;
+            if let Some(old) = state.arrivals.iter().find(same) {
+                let ids = (1..=old.parts.len() as Id).map(|i| old.id + i).collect();
+                return Some((old.id, ids, old.step == Step::Waiting));
+            }
             let id = state.new_id();
             state.next += parts.len() as Id;
             let ids = (1..=parts.len() as Id).map(|i| id + i).collect();
@@ -251,6 +264,7 @@ impl Hub {
             state.arrivals.push(Arrival {
                 id,
                 from: Some(device),
+                key: key.to_owned(),
                 sender,
                 name,
                 folder: !roots.is_empty(),
