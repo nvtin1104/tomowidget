@@ -58,8 +58,8 @@ windows = { version = "0.101.0", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
 eframe = { version = "0.38.1", default-features = false, features = ["x11"] }
-if-addrs = "0.16.0"
 fontdb = { version = "0.23.0", default-features = false, features = ["fontconfig", "fs", "std"] }
+if-addrs = "0.16.0"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] }
 ureq = "3.6.0"

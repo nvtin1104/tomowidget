@@ -475,6 +475,7 @@ impl Hub {
                 // Đường này còn phải dùng để báo lỗi cho máy kia, nên đừng cắt.
                 arrival.parts[index].place = Place::Waiting;
                 arrival.fail(why, &folder, &mut trash);
+                state.note = Some((why, Instant::now()));
             }
             state.trash.append(&mut trash);
         });

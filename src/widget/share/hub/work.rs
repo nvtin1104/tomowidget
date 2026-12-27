@@ -45,6 +45,7 @@ impl Hub {
         let mut server: Option<Server> = None;
         let mut swept = PathBuf::new();
         let mut looked: Option<Instant> = None;
+        let mut before = false;
         loop {
             std::thread::sleep(TURN);
             let (watched, open, folder) = self.plan();
@@ -54,12 +55,14 @@ impl Hub {
                 server = None;
             }
             self.tidy();
-            let slow = watched && looked.is_none_or(|at| at.elapsed() >= SLOW);
-            if (open && server.is_none() && slow) || (slow && open) {
+            // Vừa bật thì mở ngay, không đợi tới lượt.
+            let new = open && !std::mem::replace(&mut before, open);
+            let slow = watched && (new || looked.is_none_or(|at| at.elapsed() >= SLOW));
+            if open && slow {
                 self.locate(only);
-            }
-            if open && server.is_none() && slow {
-                server = self.open(only);
+                if server.is_none() {
+                    server = self.open(only);
+                }
             }
             if slow {
                 looked = Some(Instant::now());

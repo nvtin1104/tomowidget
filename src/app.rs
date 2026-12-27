@@ -189,7 +189,7 @@ impl Shared {
         }
         let copies = self.widget_config(id).copies.into_iter();
         // Các loại này chỉ đọc số liệu để vẽ, ẩn đi thì khỏi đọc.
-        let idle = ["usage", "limits", "music"].contains(&id);
+        let idle = ["usage", "limits", "music", "share"].contains(&id);
         copies.filter(|(_, item)| item.visible || !idle).map(|(key, _)| key).collect()
     }
     pub fn state_changed(&self, ctx: &Context) {

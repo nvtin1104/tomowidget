@@ -5,7 +5,7 @@ use crate::i18n::{self, Lang, t, tf};
 use crate::platform;
 use crate::theme::{self, Icon, Theme, colors};
 use crate::widget::{Action, Cx, FieldKind, SettingField, Values, Widget, hex, window_settings};
-use crate::widget::{music, usage};
+use crate::widget::{music, share, usage};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Id, Layout, Mesh, Panel, Rect,
@@ -74,6 +74,7 @@ fn entries(shared: &Shared) -> Vec<Entry> {
                 "clock" => (t("Đồng hồ"), Icon::Clock),
                 "countdown" => (t("Đếm ngược"), Icon::Countdown),
                 "music" => (t("Trình phát nhạc"), Icon::Music),
+                "share" => (t("Chia sẻ file"), Icon::Share),
                 "usage" | "limits" => {
                     let tool = item.values.get("tool").and_then(Value::as_str).unwrap_or_default();
                     let icon = if id == "usage" { Icon::Usage } else { Icon::Limits };
@@ -331,34 +332,34 @@ fn add_page(shared: &Shared, ui: &mut Ui, state: &mut State) {
         const GAP: f32 = 12.;
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         let width = ((ui.available_width() - 8. - GAP) / 2.).floor();
-        for row in [
-            [
-                ("clock", "Đồng hồ", t("Xem giờ, ngày và đặt báo thức.")),
-                ("countdown", "Đếm ngược", t("Đếm tới một thời lượng hoặc ngày giờ.")),
-            ],
-            [
-                ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
-                (
-                    "usage",
-                    "Token AI",
-                    t("Biểu đồ token theo ngày của Claude Code, Codex và Antigravity."),
-                ),
-            ],
-            [
-                (
-                    "limits",
-                    "Hạn mức AI",
-                    t("Theo dõi hạn mức 5 giờ và tuần của Claude Code, Codex và Antigravity."),
-                ),
-                (
-                    "music",
-                    "Trình phát nhạc",
-                    t("Điều khiển bài đang phát, có sóng nhạc và lời bài hát."),
-                ),
-            ],
-        ] {
+        let all = [
+            ("clock", "Đồng hồ", t("Xem giờ, ngày và đặt báo thức.")),
+            ("countdown", "Đếm ngược", t("Đếm tới một thời lượng hoặc ngày giờ.")),
+            ("timer", "Đếm giờ", t("Bấm giờ để đo thời gian trôi qua.")),
+            (
+                "usage",
+                "Token AI",
+                t("Biểu đồ token theo ngày của Claude Code, Codex và Antigravity."),
+            ),
+            (
+                "limits",
+                "Hạn mức AI",
+                t("Theo dõi hạn mức 5 giờ và tuần của Claude Code, Codex và Antigravity."),
+            ),
+            (
+                "music",
+                "Trình phát nhạc",
+                t("Điều khiển bài đang phát, có sóng nhạc và lời bài hát."),
+            ),
+            (
+                "share",
+                "Chia sẻ file",
+                t("Gửi và nhận file với điện thoại trong cùng Wi-Fi bằng cách quét mã QR."),
+            ),
+        ];
+        for row in all.chunks(2) {
             ui.horizontal(|ui| {
-                for (id, label, about) in row {
+                for &(id, label, about) in row {
                     if add_card(ui, width, id, t(label), about) {
                         add(shared, ui, state, id, label);
                     }
@@ -382,6 +383,7 @@ fn add_card(ui: &mut Ui, width: f32, id: &str, label: &str, about: &str) -> bool
         "usage" => usage::thumbnail(ui, art),
         "limits" => usage::limits::thumbnail(ui, art),
         "music" => music::thumbnail(ui, art),
+        "share" => share::thumbnail(ui, art),
         _ => crate::widget::clock::thumbnail(ui, id, art),
     }
     let p = ui.painter();
@@ -936,6 +938,7 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
 fn relevant(id: &str, key: &str, v: &Values) -> bool {
     match key {
         _ if id == "music" && !key.starts_with("window.") => music::relevant(key, v),
+        _ if id == "share" && !key.starts_with("window.") => true,
         // Đã có ở đầu trang.
         "shape" | "tool" | "app_claude" | "app_codex" | "app_antigravity" => false,
         usage::limits::OTHER_MODELS => usage::limits::chosen(v).contains(&usage::Tool::Antigravity),
@@ -1026,11 +1029,14 @@ fn templates(
     let id = w.manifest().id;
     let own = w.settings();
     let groups = crate::widget::all_settings(w);
+    let common = shared.widget_config(&id).shared.values;
     let options: Vec<_> = all
         .iter()
         .map(|template| {
             let mut stored = item.values.clone();
             template.apply(&own, &mut stored);
+            // Mục dùng chung đè lên mục riêng, như ở `Shared::values`.
+            stored.extend(common.clone());
             let mut look = Values::resolve(&groups, &stored);
             look.set("item.name", item.name.clone());
             (template, look.same(values), look)

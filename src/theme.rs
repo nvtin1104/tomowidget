@@ -413,6 +413,14 @@ pub enum Icon {
     Music,
     SkipBack,
     SkipNext,
+    Share,
+    Phone,
+    Tablet,
+    Computer,
+    Qr,
+    Power,
+    Inbox,
+    Folder,
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
@@ -550,6 +558,53 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
             arc(0.0, -0.75, 1.2, 0.22 * PI, 0.78 * PI);
             p.circle_stroke(c, r * 0.3, s);
             line(&[(-0.8, 0.85), (0.8, -0.85)]);
+        }
+        // Một vệ tinh trên quỹ đạo, giống hình widget chia sẻ.
+        Icon::Share => {
+            p.circle_filled(c, r * 0.34, color);
+            arc(0.0, 0.0, 0.88, 0.02 * PI, 1.52 * PI);
+            p.circle_filled(at(0.64, -0.62), r * 0.28, color);
+        }
+        Icon::Phone | Icon::Tablet => {
+            let w = if icon == Icon::Phone { 0.56 } else { 0.76 };
+            let body = Rect::from_center_size(c, vec2(w * 2.0, 2.0) * r);
+            p.rect_stroke(body, r * 0.24, s, StrokeKind::Middle);
+            line(&[(-0.18, 0.68), (0.18, 0.68)]);
+        }
+        Icon::Computer => {
+            let screen = Rect::from_center_size(at(0.0, -0.2), vec2(1.6, 1.1) * r);
+            p.rect_stroke(screen, r * 0.16, s, StrokeKind::Middle);
+            line(&[(-1.05, 0.72), (1.05, 0.72)]);
+        }
+        Icon::Qr => {
+            for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)] {
+                let eye = Rect::from_center_size(at(x, y), Vec2::splat(r * 0.66));
+                p.rect_stroke(eye, r * 0.08, s, StrokeKind::Middle);
+            }
+            for (x, y) in [(0.28, 0.28), (0.72, 0.28), (0.5, 0.5), (0.28, 0.72), (0.72, 0.72)] {
+                let dot = Rect::from_center_size(at(x, y), Vec2::splat(r * 0.22));
+                p.rect_filled(dot, 0.0, color);
+            }
+        }
+        Icon::Power => {
+            arc(0.0, 0.08, 0.82, -0.3 * PI, 1.3 * PI);
+            line(&[(0.0, -0.95), (0.0, -0.05)]);
+        }
+        Icon::Inbox => {
+            line(&[(0.0, -0.95), (0.0, 0.28)]);
+            line(&[(-0.42, -0.14), (0.0, 0.3), (0.42, -0.14)]);
+            line(&[(-0.9, 0.3), (-0.9, 0.85), (0.9, 0.85), (0.9, 0.3)]);
+        }
+        Icon::Folder => {
+            line(&[
+                (-0.95, 0.7),
+                (-0.95, -0.7),
+                (-0.25, -0.7),
+                (0.0, -0.4),
+                (0.95, -0.4),
+                (0.95, 0.7),
+                (-0.95, 0.7),
+            ]);
         }
         Icon::Trash => {
             line(&[(-0.8, -0.6), (0.8, -0.6)]);

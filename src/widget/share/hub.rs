@@ -67,7 +67,7 @@ pub struct Wish {
     pub folder: PathBuf,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Trouble {
     /// Ổ đĩa hết chỗ.
     Full,
@@ -79,7 +79,7 @@ pub enum Trouble {
     Lost,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     /// Chờ đồng ý.
     Waiting,
@@ -88,7 +88,7 @@ pub enum Step {
     Failed(Trouble),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Door {
     #[default]
     Closed,

@@ -3,6 +3,9 @@
 use super::{Font, Monitor, Press, PxRect, SEGOE_WEIGHT};
 use eframe::egui::FontData;
 use std::ffi::c_void;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -88,6 +91,17 @@ impl Presses {
         let (mouse, escape) = (hit(&[VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]), hit(&[VK_ESCAPE]));
         if escape { Some(Press::Escape) } else { mouse.then_some(Press::Mouse) }
     }
+}
+
+/// Mở thư mục chứa `path` và chọn sẵn nó.
+pub fn reveal(path: &Path) {
+    // Explorer đọc dòng lệnh theo cách riêng, dấu nháy phải nằm sau dấu phẩy.
+    let what = format!("/select,\"{}\"", path.display());
+    let _ = Command::new("explorer.exe").raw_arg(what).spawn();
+}
+
+pub fn open_folder(path: &Path) {
+    let _ = Command::new("explorer.exe").arg(path).spawn();
 }
 
 /// `Presses` thấy cả những lần nhấn vào app khác.

@@ -93,7 +93,7 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 15] = [
+const KEPT_BY_TEMPLATES: [&str; 19] = [
     "window.lock",
     "scale",
     "precision",
@@ -108,6 +108,10 @@ const KEPT_BY_TEMPLATES: [&str; 15] = [
     "beat_size",
     "drift",
     "change",
+    share::settings::ANIMATE,
+    share::settings::ON,
+    share::settings::ASK,
+    share::settings::FOLDER,
     // Add-on chọn riêng, đi cùng giao diện nào cũng được.
     "shape",
     "shape_eyes",
@@ -423,6 +427,7 @@ pub fn registry() -> Vec<Arc<dyn Widget>> {
             Arc::new(usage::Usage::default()) as Arc<dyn Widget>,
             Arc::new(usage::limits::Limits::default()),
             Arc::new(music::Music::default()),
+            Arc::new(share::Share::default()),
         ])
         .collect()
 }

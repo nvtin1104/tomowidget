@@ -4,7 +4,7 @@ mod art;
 mod backdrop;
 mod bar;
 mod lyrics;
-mod motion;
+pub(super) mod motion;
 mod session;
 mod settings;
 mod spectrum;

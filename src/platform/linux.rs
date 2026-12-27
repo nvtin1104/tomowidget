@@ -7,7 +7,10 @@ use fontdb::{Database, Family, Query, Source, Weight};
 use std::error::Error;
 use std::io::Write;
 use std::os::linux::net::SocketAddrExt;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, LazyLock, OnceLock};
 use x11rb::connection::Connection;
 use x11rb::properties::{WmHints, WmSizeHints, WmSizeHintsSpecification};
@@ -213,6 +216,50 @@ pub fn event_loop() -> Option<eframe::EventLoopBuilderHook> {
     Some(Box::new(|builder| {
         builder.with_x11();
     }))
+}
+
+/// Mở thư mục chứa `path` và chọn sẵn nó.
+pub fn reveal(path: &Path) {
+    let path = path.to_owned();
+    // Trình quản lý file có thể mất vài giây để mở nên không đợi ở luồng gọi.
+    std::thread::spawn(move || {
+        let ask = || -> zbus::Result<()> {
+            let bus = zbus::blocking::Connection::session()?;
+            let files = zbus::blocking::Proxy::new(
+                &bus,
+                "org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1",
+            )?;
+            files.call("ShowItems", &(vec![file_uri(&path)], ""))
+        };
+        if ask().is_err()
+            && let Some(folder) = path.parent()
+        {
+            open_folder(folder);
+        }
+    });
+}
+
+pub fn open_folder(path: &Path) {
+    let mut open = Command::new("xdg-open");
+    open.arg(path);
+    // Đợi nó kết thúc để không còn tiến trình xác sống.
+    std::thread::spawn(move || open.status());
+}
+
+/// Địa chỉ `file://` của một file, viết theo dạng mọi trình quản lý file đọc được.
+pub fn file_uri(path: &Path) -> String {
+    let mut out = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'/' | b'-' | b'.' | b'_' | b'~' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => {
+                out.push(byte.into());
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Có chỗ hiện biểu tượng khay hay không. GNOME mặc định không có.
