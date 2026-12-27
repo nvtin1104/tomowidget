@@ -21,6 +21,14 @@ use eframe::egui::{IconData, ViewportBuilder};
 pub const TRAY_ARG: &str = "--tray";
 
 fn main() -> eframe::Result {
+    // Bản này do chính app gọi, sau khi người dùng đồng ý với Windows.
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == widget::share::firewall::ALLOW_ARG) {
+        if let Err(e) = widget::share::firewall::allow() {
+            platform::report_config_error(&e.message());
+        }
+        return Ok(());
+    }
     let Some(instance) = platform::Instance::acquire() else {
         return Ok(());
     };

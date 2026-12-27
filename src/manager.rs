@@ -1,5 +1,7 @@
 //! Danh sách widget và cài đặt cho từng mục.
 
+mod sharing;
+
 use crate::app::{self, App, Shared, TITLE};
 use crate::i18n::{self, Lang, t, tf};
 use crate::platform;
@@ -715,6 +717,8 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
             }
             // Số liệu đọc ở luồng nền, và mục đang ẩn thì không ai báo vẽ lại.
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        } else if m.id == "share" {
+            sharing::page(shared, ui, &values);
         } else if m.id == "countdown" {
             heading(ui, t("Thời gian"));
             let mut cx = Cx {
@@ -886,22 +890,7 @@ fn setup(ui: &mut Ui, tool: usage::Tool, title: &str, blocked: bool) {
         let mut waiting = false;
         for (i, step) in usage::setup::steps(tool).iter().enumerate() {
             ui.add_space(8.);
-            ui.horizontal(|ui| {
-                let (mark, _) = ui.allocate_exact_size(vec2(22., 22.), Sense::hover());
-                let p = ui.painter();
-                let (fill, color) =
-                    if step.done { (colors().accent, theme::contrast(colors().accent)) } else { (colors().selected, colors().text) };
-                p.circle(mark.center(), 10., fill, theme::hairline());
-                if step.done {
-                    theme::draw_icon(p, mark.center(), 5., Icon::Check, color);
-                } else {
-                    let (at, font) = (mark.center(), theme::semibold(11.5));
-                    let number = (i + 1).to_string();
-                    theme::text(p, at, Align2::CENTER_CENTER, &number, font, color);
-                }
-                let color = if step.done { colors().muted } else { colors().text };
-                ui.label(RichText::new(step.title).font(theme::semibold(13.)).color(color));
-            });
+            sharing::step(ui, i + 1, step.title, step.done);
             if step.done {
                 continue;
             }

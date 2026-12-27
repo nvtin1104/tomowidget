@@ -5,7 +5,8 @@
 
 mod api;
 mod files;
-mod hub;
+pub mod firewall;
+pub mod hub;
 mod net;
 mod orbit;
 mod page;
