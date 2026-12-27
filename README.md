@@ -1,6 +1,6 @@
 # TomoWidget
 
-**Desktop widgets for Windows and Linux: clocks, timers, a music player, and usage tracking for AI coding tools.**
+**Desktop widgets for Windows and Linux: clocks, timers, a music player, file sharing with your phone, and usage tracking for AI coding tools.**
 
 Version 0.3.0 · Windows and Linux · [System design](docs/DESIGN.md) · [License](LICENSE)
 
@@ -14,12 +14,14 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 | **Countdown** | Counts down a duration or to a date. Run several at once. |
 | **Stopwatch** | Measures elapsed time. |
 | **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics, in 16 ready-made looks. |
+| **File sharing** | Sends files to your phone and receives files from it over the same Wi-Fi. The phone needs no app. |
 | **AI tokens** | Daily token chart for Claude Code, Codex or Antigravity. |
 | **AI limits** | How much of your 5-hour and weekly limits you have used. |
 
 ### Highlights
 
 - **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics. Big covers, records and background lights pulse with the beat, and a new song fades in. Pick from 16 templates, including a big cover, a spinning record, a cassette and lyrics beside the cover, or mix your own from nine wave styles, three seek bars and four backgrounds.
+- **Files without a cable.** Scan a QR code with the phone's camera, then drop files on the phone in the widget to send them. Files from the phone land in the widget, and you drag them out to any folder or app.
 - **Alarms that keep working.** Alarms ring even when every clock is hidden, as long as TomoWidget is running. Use a built-in sound or upload your own.
 - **Color themes.** Pick from six themes, five dark and one light, on first launch or later in Settings. The app and your widgets change together, and colors you chose yourself stay.
 - **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add a cat, dog, rabbit or bear frame to any clock or timer.
@@ -75,6 +77,7 @@ The app is created at `target\release\tomowidget.exe`, or `target/release/tomowi
 
 - **Music** works with apps that report playback to the system, such as Spotify or YouTube in a browser. On Linux, this means apps that support MPRIS. Buttons the app does not support are dimmed. The wave follows all sound from your speakers, not only the music.
 - **Lyrics** come from [LRCLIB](https://lrclib.net), and not every song has them. When there are none, the lyrics area hides itself.
+- **File sharing** needs both devices on the same network. Some guest networks keep devices apart. On Windows, press **Allow** on the widget's page once to let phones through the firewall. The connection is not encrypted, so use it on networks you trust.
 - **AI limits** needs the official `claude` or `agy` command-line tool, signed in. Codex needs to have been used at least once. The widget lists any steps still to do.
 - **AI tokens** counts only usage recorded on this computer.
 
@@ -88,12 +91,14 @@ TomoWidget has no account and no telemetry.
 | Song title, artist, album and length | Sent to `lrclib.net` to find lyrics. Turn off **Show lyrics from lrclib.net** to stop this. For YouTube, this is the video title and channel name. |
 | Cover art | On Linux, downloaded from the address the music app gives when it is not a file on your computer. On Windows, the music app provides the picture itself. |
 | Speaker audio | Analyzed in memory to draw the wave and find the beat, never saved or sent. With the wave turned off, a big cover, record, cassette or glowing background still listens while music plays; turn off **Pulse with the beat** to stop this. |
+| Shared files | Sent straight between your computer and the linked device over your network, never through a server. The port is open only while sharing is on and the widget is showing. Received files go to `Downloads/TomoWidget` unless you choose another folder. |
 | AI tool logs | Read on your computer, never changed or sent |
 | AI limits | Requested by the official Claude Code or Antigravity tool using its own sign-in. TomoWidget does not read your credentials. |
 
 ## Documentation
 
 - [System design](docs/DESIGN.md): architecture, how each widget works, configuration, adding a widget, and what is not done yet.
+- [File sharing](docs/SHARING.md): how other devices connect, the calls they use, and the safety rules.
 
 ## License
 

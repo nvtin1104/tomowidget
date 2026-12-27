@@ -20,9 +20,9 @@ TomoWidget is one process with one manager window and one transparent window per
 | App lifecycle | `src/app.rs` | Shared state, widget windows, background loop, dragging and placement |
 | Manager | `src/manager.rs` | Widget list, customization pages, app settings |
 | Widget framework | `src/widget/mod.rs` | `Widget` trait, settings schema, templates, registry |
-| Widgets | `src/widget/{clock,music,usage}/` | Behavior and drawing of each widget |
+| Widgets | `src/widget/{clock,music,share,usage}/` | Behavior and drawing of each widget |
 | Configuration | `src/config.rs` | JSON storage and version upgrades |
-| System calls | `src/platform/{windows,linux}.rs` | Monitors, window styles, blur, fonts, single instance: Win32 or X11. Uses physical pixels. `src/platform/mod.rs` holds the shared part. |
+| System calls | `src/platform/{windows,linux}.rs` | Monitors, window styles, blur, fonts, dragging files out, single instance: Win32 or X11. Uses physical pixels. `src/platform/mod.rs` holds the shared part. |
 | Shared UI | `src/theme.rs`, `src/theme/palette.rs`, `src/menu.rs`, `src/tray.rs` | Color themes, fonts, controls, right-click menu, tray icon |
 | Sound | `src/sound.rs` | Built-in and uploaded alarm sounds |
 | Languages | `src/i18n.rs`, `src/i18n/table.rs` | Translation lookup and strings |
@@ -34,6 +34,7 @@ The UI thread draws and must not wait for anything. Slow work runs elsewhere and
 
 - **Background loop:** every 200 ms it calls `tick` on the widgets that need it and plays alarm sounds. It checks for monitor changes every 2 seconds and saves changed configuration every second. `tick` must return quickly so alarms ring on time.
 - **Data threads:** the media session, sound capture, lyrics, AI logs and AI command-line tools each have their own thread. They start on first use, are shared by all widgets of that kind, and stop reading a few seconds after the last widget stops asking.
+- **Sharing threads:** one thread opens and closes the port and cleans up. The server uses one thread per connection.
 
 ### Rendering and windows
 
@@ -51,6 +52,7 @@ The app always uses X11, through XWayland on Wayland desktops, because native Wa
 | No focus stealing | Widgets clear the input hint, and set it while an alarm is being edited. They are first created hidden, then shown once this is set. |
 | Click-through | An empty input region through the Shape extension |
 | Closing a menu | Raw XInput2 events for clicks outside and Esc. XWayland does not report clicks in other apps, so there the menu also closes 1.5 seconds after the pointer leaves it. |
+| Dragging files out | The XDND protocol on a separate X connection and thread, so widgets keep moving |
 | Tray | StatusNotifierItem over D-Bus. Without a tray, the close button minimizes the window. |
 | Single instance | An abstract Unix socket |
 | Fonts | The first installed font from a list, starting with Inter and Noto Sans. Fonts that lack Vietnamese letters, such as DejaVu Sans Mono, are used only when nothing else in the list is installed. |
@@ -145,6 +147,27 @@ Clicks in the empty space around an add-on go to the window below.
 - **Saved widgets keep their look.** The default of every style setting must reproduce the original panel.
 - **Origin of the styles:** the ten templates from Big cover to Night follow the player themes of Otoha Music (ytmr). That project is GPL-3.0-only, so only the visual ideas were used and the drawing code was written from scratch. Do not copy code from it.
 
+### File sharing
+
+The computer sits in the middle and linked devices circle it. Drop files on a device to send them. Files from other devices appear in the bottom row, and dragging them out takes them. The calls between devices are described in [File sharing](SHARING.md).
+
+| Part | Source |
+|---|---|
+| Shared state: devices, transfers, received files | `hub.rs` and `hub/`. One copy for the whole app, whatever the number of widgets. |
+| Server, calls, zip files | `server.rs`, `api.rs`, `zip.rs` |
+| Web page for phones | `page.html`, filled in by `page.rs` with the theme colors and the phone's language |
+| Saving files safely | `files.rs` |
+| Choosing the address | `net.rs`. Cards with a way out to the network come first, and those of virtual machines are left out. The arrows below the QR code switch between addresses. |
+| Firewall | `firewall.rs`, Windows only |
+| Drawing and motion | `orbit.rs` draws, `stage.rs` moves |
+
+- **Dropping on the middle** sends to the only device. With several devices, the files wait until you pick one. With none, the QR code appears and the first device to join gets them.
+- **Sharing is one switch for the whole app.** On, ask first and the receive folder are shared settings, because there is one port and one folder.
+- **Dragging out** offers copy and move, so the target decides as usual: a file manager moves within a drive and copies to another. A file that was moved or deleted leaves the row.
+- **On Windows, all widgets stand still while files are dragged out,** because the system's drag loop runs on the UI thread.
+- **Still pictures:** when nothing happens, the widget does not redraw. Turning off motion makes everything jump to its new place.
+- **Firewall:** the page only reads the rules. **Allow** starts the app again with `--allow-firewall` and admin rights. That copy adds the rule and exits without opening a window.
+
 ### AI tokens
 
 Each widget follows one tool for 7 or 30 days and refreshes about every 10 seconds. The total counts input, cache writes and output. Tokens read from cache are optional because they are usually many times larger.
@@ -196,6 +219,8 @@ Settings are stored in `%APPDATA%\TomoWidget\config\config.json`, or `~/.config/
 
 The current format is version 7. Files from versions 2 to 6 are upgraded automatically, and the original is first saved beside it, for example as `config.v6.json`. A file that is damaged or older than version 2 is also saved, then replaced with defaults. Existing backups are never overwritten. A file from an unknown version is left alone and reported as an error.
 
+Received files that are still in the row of the sharing widget are listed in `share.json` in the same folder. Linked devices are not saved.
+
 `theme` and `welcomed` were added without a new version. A file without them means Graphite and a user who does not need the welcome page.
 
 ## Languages
@@ -216,11 +241,13 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Five tests are ignored by default because they use real data from this computer: `real_data`, `real_session`, `real_control`, `real_sound` and `real_lookup`. `real_control` changes what is playing, and `real_lookup` contacts LRCLIB. Run one by name:
+Six tests are ignored by default. Five use real data from this computer: `real_data`, `real_session`, `real_control`, `real_sound` and `real_lookup`. `real_control` changes what is playing, and `real_lookup` contacts LRCLIB. Run one by name:
 
 ```powershell
 cargo test real_session -- --ignored --nocapture
 ```
+
+The sixth, `serve_the_page`, serves the sharing page with sample files for half an hour so you can open it in a browser on this computer. Set `TOMOWIDGET_SHARE_BIND` to `127.0.0.1` to keep the real app from listening on the network while you test.
 
 ### Linux build image
 
@@ -251,10 +278,11 @@ The result is in `target\dist`. On Windows, the C runtime is linked into the `.e
 
 ## Status
 
-All six widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0.
+The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0. File sharing over the same network is new and not released yet.
 
 ### Not built yet
 
+- [ ] **More ways to share files.** Directly between two computers, over the internet, over Wi-Fi made by the computer, with an Android app, and over Bluetooth.
 - [ ] **Widgets from outside the app.** The manifest and settings schema are already plain data so they can be loaded from a package, but there is no package format, loader or isolation yet.
 - [ ] **Widget store.** Depends on external widgets.
 - [ ] **Installer, code signing and automatic updates.** On Windows the app is a single unsigned `.exe`; on Linux there is a `.deb` but no package repository.
@@ -273,7 +301,9 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - [ ] The music pulse and song changes with real songs. They were checked with a generated drum track and made-up songs.
 - [ ] Lyrics beside the cover with a real song. The layout has been checked with sample lines.
 - [ ] The music player on Linux with real sound and lyrics. Eight templates have been checked on a virtual screen with a sample MPRIS player.
-
+- [ ] File sharing with a real phone: scanning the QR code, choosing files, saving them, and leaving the browser in the middle.
+- [ ] Dragging files in and out on Windows with a real mouse. On Linux it was tested with a mouse on a virtual screen, with Thunar and PCManFM-Qt.
+- [ ] The **Allow** button for the Windows firewall. Reading the rules has been checked.
 - [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.
 - [ ] On Linux: the file picker, alarm sounds, and covers downloaded over HTTPS.
 
