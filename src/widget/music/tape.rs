@@ -4,7 +4,7 @@
 
 use super::art;
 use crate::theme;
-use eframe::egui::{Align2, Color32, ColorImage, Painter, Rect, TextFormat, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, ColorImage, Painter, Rect, TextFormat, Vec2, vec2};
 use std::f32::consts::TAU;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -13,10 +13,16 @@ pub struct Tape<'a> {
     pub artist: &'a str,
     /// Kiểu chữ đậm và thường ở cỡ cho trước.
     pub fonts: &'a dyn Fn(f32, bool, Color32) -> TextFormat,
+    /// Độ rõ của tên bài khi đang chuyển bài.
+    pub clear: f32,
     pub accent: Color32,
+    /// Màu của bài trước và phần còn lại của nó.
+    pub old: Option<(Color32, f32)>,
     pub shell: Color32,
     pub progress: f32,
     pub angle: f32,
+    /// Cỡ so với lúc yên, khi phập phồng theo nhịp.
+    pub swell: f32,
 }
 
 /// Tỉ lệ rộng trên cao của cuộn băng. Mọi số đo dưới đây lấy chiều cao làm một.
@@ -37,10 +43,14 @@ fn wound(progress: f32) -> [f32; 2] {
 }
 
 pub fn cassette(p: &Painter, rect: Rect, tape: &Tape<'_>) {
+    // Cỡ chữ giữ nguyên, vì mỗi cỡ mới phải dựng lại cả bộ chữ.
+    let still = rect.height();
+    let moving = tape.swell != 1.;
+    let rect =
+        if moving { Rect::from_center_size(rect.center(), rect.size() * tape.swell) } else { rect };
     let h = rect.height();
     let at = |v: Vec2| rect.min + v * h;
     let around = |c: Vec2, r: f32| Rect::from_center_size(at(c), Vec2::splat(2. * r * h));
-    let full = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
 
     let inside = p.with_clip_rect(
         Rect::from_center_size(at(WINDOW.0), WINDOW.1 * 2. * h).intersect(p.clip_rect()),
@@ -52,27 +62,37 @@ pub fn cassette(p: &Painter, rect: Rect, tape: &Tape<'_>) {
     );
     let pack = art::texture(p.ctx(), None, 3, pack);
     for (c, r) in HUBS.into_iter().zip(wound(tape.progress)) {
-        inside.image(pack, around(c, r), full, Color32::WHITE);
+        art::image(&inside, pack, around(c, r), 0., moving);
     }
     let hub = art::texture(p.ctx(), None, 4, hub);
     for c in HUBS {
         p.add(art::disc(hub, around(c, HOLE), tape.angle, 1. / p.ctx().pixels_per_point()));
     }
 
-    let mut key = DefaultHasher::new();
-    ("tape", tape.shell, tape.accent).hash(&mut key);
-    let front = art::texture(p.ctx(), None, key.finish(), || front(tape.shell, tape.accent));
-    p.image(front, rect, full, Color32::WHITE);
+    let face = |p: &Painter, accent: Color32| {
+        let mut key = DefaultHasher::new();
+        ("tape", tape.shell, accent).hash(&mut key);
+        let front = art::texture(p.ctx(), None, key.finish(), || front(tape.shell, accent));
+        art::image(p, front, rect, 0., moving);
+    };
+    face(p, tape.accent);
+    if let Some((accent, left)) = tape.old.filter(|(accent, _)| *accent != tape.accent) {
+        let mut p = p.clone();
+        p.multiply_opacity(left);
+        face(&p, accent);
+    }
 
+    let mut words = p.clone();
+    words.multiply_opacity(tape.clear);
     let write = |x: f32, y: f32, text: &str, size: f32, strong: bool, color| {
         let width = (LABEL.0.x + LABEL.1.x - 0.05 - x) * h;
-        let format = (tape.fonts)(h * size, strong, color);
-        art::line(p, at(vec2(x, y)), Align2::LEFT_CENTER, text, format, width);
+        let format = (tape.fonts)(still * size, strong, color);
+        art::line(&words, at(vec2(x, y)), Align2::LEFT_CENTER, text, format, width);
     };
     let faint = theme::tint(INK, 0.75);
     write(0.265, 0.137, tape.title, 0.075, true, INK);
     write(0.265, 0.229, tape.artist, 0.056, false, faint);
-    let side = theme::semibold(h * 0.11);
+    let side = theme::semibold(still * 0.11);
     let mark = theme::contrast(tape.accent);
     theme::text(p, at(SIDE_MARK), Align2::CENTER_CENTER, "A", side, mark);
 }

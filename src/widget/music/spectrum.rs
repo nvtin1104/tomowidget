@@ -15,6 +15,8 @@ const RETRY: Duration = Duration::from_secs(3);
 const STALE: Duration = Duration::from_millis(150);
 const LOW: f32 = 50.;
 const HIGH: f32 = 12_000.;
+/// Khoảng tần số của trống trầm.
+const BASS: (f32, f32) = (40., 150.);
 
 struct Ring {
     samples: [f32; SIZE],
@@ -31,8 +33,17 @@ fn ring() -> MutexGuard<'static, Ring> {
     RING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Độ lớn từ 0 đến 1 của `count` dải tần, thấp trước. Gọi hàm này cũng giữ cho việc thu tiếp tục.
-pub fn bands(count: usize) -> Vec<f32> {
+/// Âm thanh lúc này.
+#[derive(Debug, PartialEq)]
+pub struct Sound {
+    /// Độ lớn từ 0 đến 1 của các dải tần, thấp trước.
+    pub bands: Vec<f32>,
+    /// Biên độ của âm trầm, nơi có tiếng trống.
+    pub bass: f32,
+}
+
+/// Nghe `count` dải tần. Gọi hàm này cũng giữ cho việc thu tiếp tục.
+pub fn listen(count: usize) -> Sound {
     static START: Once = Once::new();
     if !cfg!(test) {
         START.call_once(|| {
@@ -43,13 +54,14 @@ pub fn bands(count: usize) -> Vec<f32> {
         let mut ring = ring();
         ring.wanted = Some(Instant::now());
         if ring.heard.is_none_or(|at| at.elapsed() > STALE) {
-            return vec![0.; count];
+            return Sound { bands: vec![0.; count], bass: 0. };
         }
         let mut samples = ring.samples;
         samples.rotate_left(ring.next);
         (samples, ring.rate)
     };
-    analyse(&samples, rate, count)
+    let power = power(&samples);
+    Sound { bands: bands(&power, rate, count), bass: bass(&power, rate) }
 }
 
 fn work() {
@@ -129,16 +141,16 @@ fn start(
     ring().rate = config.sample_rate as f32;
     let broken = broken.clone();
     let stream = match format {
-        SampleFormat::F32 => listen::<f32>(device, config, broken),
-        SampleFormat::I16 => listen::<i16>(device, config, broken),
-        SampleFormat::I32 => listen::<i32>(device, config, broken),
+        SampleFormat::F32 => tap::<f32>(device, config, broken),
+        SampleFormat::I16 => tap::<i16>(device, config, broken),
+        SampleFormat::I32 => tap::<i32>(device, config, broken),
         _ => Err(cpal::Error::new(cpal::ErrorKind::UnsupportedConfig)),
     }?;
     stream.play()?;
     Ok(stream)
 }
 
-fn listen<T: SizedSample>(
+fn tap<T: SizedSample>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     broken: Arc<AtomicBool>,
@@ -169,7 +181,8 @@ where
     )
 }
 
-fn analyse(samples: &[f32; SIZE], rate: f32, count: usize) -> Vec<f32> {
+/// Biên độ của từng ô tần số.
+fn power(samples: &[f32; SIZE]) -> Vec<f32> {
     let mut data: Vec<_> = samples
         .iter()
         .enumerate()
@@ -177,8 +190,16 @@ fn analyse(samples: &[f32; SIZE], rate: f32, count: usize) -> Vec<f32> {
         .collect();
     fft(&mut data);
     // Cửa sổ Hann giảm biên độ một nửa, nên sóng sin hết cỡ cho ra 1.
-    let power: Vec<_> =
-        data[..SIZE / 2].iter().map(|(re, im)| re.hypot(*im) * 4. / SIZE as f32).collect();
+    data[..SIZE / 2].iter().map(|(re, im)| re.hypot(*im) * 4. / SIZE as f32).collect()
+}
+
+fn bass(power: &[f32], rate: f32) -> f32 {
+    let at = |hz: f32| ((hz * SIZE as f32 / rate).round() as usize).min(SIZE / 2 - 1);
+    let part = &power[at(BASS.0)..=at(BASS.1)];
+    (part.iter().map(|p| p * p).sum::<f32>() / part.len() as f32).sqrt()
+}
+
+fn bands(power: &[f32], rate: f32, count: usize) -> Vec<f32> {
     let edge = |i: usize| {
         let high = HIGH.min(rate * 0.45);
         LOW * (high / LOW).powf(i as f32 / count as f32) * SIZE as f32 / rate
@@ -234,19 +255,25 @@ mod tests {
         let count = 24;
         for hz in [100., 440., 3000., 9000.] {
             let tone = std::array::from_fn(|i| 0.5 * (TAU * hz * i as f32 / 48_000.).sin());
-            let bands = analyse(&tone, 48_000., count);
+            let power = power(&tone);
+            let bands = bands(&power, 48_000., count);
             let expected = ((hz / LOW).ln() / (HIGH / LOW).ln() * count as f32) as usize;
             let top = (0..count).max_by(|a, b| bands[*a].total_cmp(&bands[*b])).unwrap();
             assert!(top.abs_diff(expected) <= 1, "{hz} Hz: {top} so với {expected}");
             assert!(bands[top] > 0.8);
+            assert_eq!(bass(&power, 48_000.) > 0.05, hz == 100.);
         }
     }
 
     #[test]
     fn silence_and_low_sample_rates_are_safe() {
-        assert!(analyse(&[0.; SIZE], 48_000., 96).iter().all(|b| *b == 0.));
-        assert_eq!(analyse(&[1.; SIZE], 8_000., 96).len(), 96);
-        assert_eq!(bands(12), vec![0.; 12]);
+        let quiet = power(&[0.; SIZE]);
+        assert!(bands(&quiet, 48_000., 96).iter().all(|b| *b == 0.));
+        assert_eq!(bass(&quiet, 48_000.), 0.);
+        let slow = power(&[1.; SIZE]);
+        assert_eq!((bands(&slow, 8_000., 96).len(), bands(&slow, 8_000., 0).len()), (96, 0));
+        assert!(bass(&slow, 1_000_000.).is_finite());
+        assert_eq!(listen(12), Sound { bands: vec![0.; 12], bass: 0. });
     }
 
     /// `cargo test real_sound -- --ignored --nocapture`
@@ -257,7 +284,7 @@ mod tests {
         let _tap = open(&broken).unwrap();
         for _ in 0..5 {
             std::thread::sleep(Duration::from_millis(400));
-            println!("{:.2?} broken={}", bands(12), broken.load(Relaxed));
+            println!("{:.2?} broken={}", listen(12), broken.load(Relaxed));
         }
     }
 }

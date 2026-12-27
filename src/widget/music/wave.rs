@@ -77,6 +77,14 @@ pub fn draw(p: &Painter, area: Rect, levels: &[f32], progress: Option<f32>, look
             shape(&p.with_clip_rect(side), area, levels, tone, look);
         }
     }
+    if progress.is_some() && look.style == "sparks" {
+        // Lúc yên không còn hạt nào, nên cần một vạch để thấy chỗ tua.
+        let y = area.bottom() - 1. * look.scale;
+        for (from, to, tone) in [(area.left(), split, 0), (split, area.right(), 1)] {
+            let ends = vec![pos2(from, y), pos2(to, y)];
+            p.add(Shape::line(ends, look.tones()[tone].stroke(1.5 * look.scale, area)));
+        }
+    }
     if progress.is_some() && look.style == "line" {
         let r = 3. * look.scale;
         p.circle_filled(pos2(split, area.bottom() - r), r, look.played);
@@ -120,6 +128,8 @@ fn shape(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
         }
         "flow" => hills(p, area, levels, tone, look),
         "string" => strings(p, area, levels, tone, look),
+        "glow" => glow(p, area, levels, tone, look),
+        "sparks" => sparks(p, area, levels, tone, look),
         style => {
             for (i, level) in levels.iter().enumerate() {
                 let height = (area.height() * level).max(wide.min(3. * s));
@@ -214,6 +224,90 @@ fn strings(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>)
     }
 }
 
+/// Đường sáng có quầng, cùng ánh phản chiếu mờ bên dưới.
+fn glow(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
+    let s = look.scale;
+    let part = |x: f32| (x - area.left()) / area.width();
+    let halo = (area.height() * 0.2).min(14. * s);
+    let base = area.top() + area.height() * 0.64;
+    let last = levels.len() - 1;
+    // Độ cao để âm, vì `curve` giữ cho đường không vượt xuống dưới đáy.
+    let mut points = vec![pos2(area.left(), 0.)];
+    points.extend((0..=last).map(|i| {
+        let near = levels[i.saturating_sub(1)] + 2. * levels[i] + levels[(i + 1).min(last)];
+        pos2(area.left() + area.width() * (i as f32 + 0.5) / levels.len() as f32, -near / 4.)
+    }));
+    points.push(pos2(area.right(), 0.));
+    let points = curve(&points);
+    let (up, down) = (base - area.top() - halo, area.bottom() - base - halo);
+    for (room, share) in [(-down, 0.3), (up, 1.)] {
+        let tone = tone.faded(share);
+        let line: Vec<_> =
+            points.iter().map(|at| pos2(at.x, base + room * at.y.max(-1.))).collect();
+        // Hai quầng chồng nhau: rộng và mờ, rồi hẹp và rõ.
+        for (reach, light) in [(halo, 0.22), (halo * 0.4, 0.4)] {
+            let mut mesh = Mesh::default();
+            for (i, at) in line.iter().enumerate() {
+                let color = theme::tint(tone.at(part(at.x)), light);
+                mesh.colored_vertex(pos2(at.x, at.y - reach), Color32::TRANSPARENT);
+                mesh.colored_vertex(*at, color);
+                mesh.colored_vertex(pos2(at.x, at.y + reach), Color32::TRANSPARENT);
+                if i > 0 {
+                    let a = (i as u32 - 1) * 3;
+                    for k in [a, a + 1] {
+                        mesh.add_triangle(k, k + 1, k + 3);
+                        mesh.add_triangle(k + 1, k + 3, k + 4);
+                    }
+                }
+            }
+            p.add(mesh);
+        }
+        p.add(Shape::line(line, tone.stroke(1.8 * s, area)));
+    }
+}
+
+/// Số hạt nhiều nhất, để khung rộng cũng không tốn máy.
+const SPARKS: f32 = 90.;
+
+/// Các hạt sáng bay lên rồi tắt dần. Âm ở quãng nào lớn thì quãng đó có nhiều hạt.
+fn sparks(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
+    let s = look.scale;
+    const HALO: f32 = 2.4;
+    let big = (2.6 * s).min(area.height() / 9.);
+    let room = area.shrink2(vec2((big * HALO).min(area.width() / 2.), big * HALO));
+    let count = (area.width() / (4. * s)).clamp(12., SPARKS) as usize;
+    let average = mean(levels);
+    let clip = p.clip_rect().x_range();
+    for i in 0..count {
+        // Mỗi hạt có bộ số riêng không đổi, nên không phải nhớ gì giữa các khung hình.
+        let [aside, speed, start, shy, reach, size] =
+            std::array::from_fn(|k| scatter(i as u32 * 8 + k as u32));
+        let life = (look.phase * (0.7 + 0.9 * speed) + start).fract();
+        let across = (i as f32 + aside) / count as f32;
+        let loud = 0.6 * levels[(across * levels.len() as f32) as usize % levels.len()];
+        let shown = ((loud + 0.4 * average - 0.45 * shy) / 0.18).clamp(0., 1.);
+        let light = shown * (life / 0.12).min(1.) * (1. - life).sqrt();
+        let sway = (TAU * (life + aside)).sin() * 3. * s;
+        let x = (room.left() + room.width() * across + sway).clamp(room.left(), room.right());
+        let y = room.bottom() - room.height() * (0.5 + 0.5 * reach) * life;
+        let r = big * (0.5 + 0.5 * size) * (1. - 0.4 * life);
+        if light < 0.01 || x + r * HALO < clip.min || x - r * HALO > clip.max {
+            continue;
+        }
+        let color = theme::tint(tone.at((x - area.left()) / area.width()), light);
+        p.circle_filled(pos2(x, y), r * HALO, theme::tint(color, 0.22));
+        p.circle_filled(pos2(x, y), r, color);
+    }
+}
+
+/// Số ngẫu nhiên cố định từ 0 đến 1 của hạt giống `seed`.
+fn scatter(seed: u32) -> f32 {
+    let mut n = seed.wrapping_add(1).wrapping_mul(0x9E37_79B1);
+    n = (n ^ (n >> 15)).wrapping_mul(0x85EB_CA77);
+    n = (n ^ (n >> 13)).wrapping_mul(0xC2B2_AE3D);
+    (n ^ (n >> 16)) as f32 / u32::MAX as f32
+}
+
 /// Các cột đứng quanh một hình tròn, từ bán kính `inner` ra tối đa `outer`. Âm trầm ở dưới, âm cao
 /// ở trên, hai nửa giống nhau.
 pub fn ring(
@@ -297,6 +391,49 @@ mod tests {
     fn every_group_of_tones_counts_even_with_few_bands() {
         assert_eq!(thirds(&[0.25, 0.25, 0.5, 0.5, 1., 1.]), [0.25, 0.5, 1.]);
         assert_eq!(thirds(&[]), [0.; 3]);
+    }
+
+    #[test]
+    fn glowing_waves_and_sparks_stay_inside() {
+        use eframe::egui::Context;
+        let ctx = Context::default();
+        let shapes = |style, area: Rect, levels: &[f32], phase| {
+            let look = Look {
+                style,
+                played: Color32::WHITE,
+                rest: Color32::GRAY,
+                second: None,
+                scale: 1.,
+                phase,
+                radius: 0.,
+            };
+            let mut frame = ctx.run_ui(Default::default(), |ui| {
+                let p = ui.painter().with_clip_rect(Rect::EVERYTHING);
+                draw(&p, area, levels, Some(0.4), &look);
+            });
+            frame.textures_delta.clear();
+            frame.shapes.into_iter().map(|s| s.shape).collect::<Vec<_>>()
+        };
+        for (style, count) in ["glow", "sparks"].into_iter().zip([12, SPARKS as usize * 4 + 2]) {
+            for (wide, high) in [(268., 36.), (120., 16.), (520., 120.)] {
+                let area = Rect::from_min_size(pos2(40., 60.), vec2(wide, high));
+                for loud in [vec![0.; 48], vec![1.; 48], vec![0., 1., 0., 1., 1., 0.], vec![1.]] {
+                    for phase in [0., 1.3, 999.9] {
+                        let all = shapes(style, area, &loud, phase);
+                        assert!(!all.is_empty() && all.len() <= count, "{style} {}", all.len());
+                        for shape in all {
+                            let rect = shape.visual_bounding_rect();
+                            assert!(area.expand(1.).contains_rect(rect), "{style} {rect} {area}");
+                        }
+                    }
+                }
+            }
+        }
+        // Yên lặng thì chỉ còn vạch tua, nhạc lớn thì nhiều hạt hơn nhạc nhỏ.
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(268., 60.));
+        let count = |loud| shapes("sparks", area, &[loud; 48], 1.3).len();
+        assert_eq!(count(0.), 2);
+        assert!(count(0.8) > count(0.2) && count(0.2) > 2);
     }
 
     #[test]

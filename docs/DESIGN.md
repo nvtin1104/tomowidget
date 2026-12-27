@@ -121,25 +121,29 @@ Clicks in the empty space around an add-on go to the window below.
 | Part | How it works |
 |---|---|
 | Playback | Reads and controls the Windows media session, or MPRIS players over D-Bus on Linux. It prefers a session that is playing, and estimates the position between updates because many apps report it rarely. |
-| Sound wave | Captures the default output (WASAPI loopback, or the `.monitor` source of PulseAudio or PipeWire) and splits it into bands with a 2,048-sample FFT. Capture stops while paused or hidden. |
+| Sound wave | Captures the default output (WASAPI loopback, or the `.monitor` source of PulseAudio or PipeWire) and splits it into bands with a 2,048-sample FFT. The bass from the same FFT gives the beat. Capture stops while paused or hidden, and when neither the wave nor the beat is shown. |
 | Lyrics | Looks up the song on LRCLIB one second after it settles and keeps results in memory only. |
 | Cover | On Linux, read from a file or downloaded over HTTPS, up to 16 MB. Cropped to a square and reduced to at most 640 pixels. Browsers on Windows only provide about 80 to 150 pixels, so covers under 400 pixels also get an enlarged copy (`enlarge` in `session.rs`): bicubic, with jagged edges smoothed and then sharpened. This hides the blocks but cannot restore missing detail. Its most vivid color can be used for the wave, the accent and the background glow. |
-| Drawing | `mod.rs` lays out and draws the panel; `art.rs` draws the cover and record, `tape.rs` the cassette, `wave.rs` the wave, `bar.rs` the seek bar and `backdrop.rs` the background. Settings and templates are in `settings.rs`. |
+| Drawing | `mod.rs` lays out and draws the panel; `art.rs` draws the cover and record, `tape.rs` the cassette, `wave.rs` the wave, `bar.rs` the seek bar and `backdrop.rs` the background. `motion.rs` holds the beat, the background drift and the song change. Settings and templates are in `settings.rs`. |
 
 - **Display:** everything, wave only, or lyrics only. Wave only never contacts LRCLIB.
 - **Layouts:** row (the default), big cover, vinyl record, cassette, text only, or lyrics beside the cover. Lyrics beside the cover becomes a row when the song has no lyrics.
-- **Wave styles:** bars, mirrored bars, line, dots, hills, vibrating strings, or a ring around the cover. The ring needs the big cover or vinyl layout. The wave has its own row or sits behind the content, where it cannot be used to seek.
+- **Wave styles:** bars, mirrored bars, line, dots, hills, vibrating strings, a ring around the cover, a glowing line, or rising particles. The ring needs the big cover or vinyl layout. The wave has its own row or sits behind the content, where it cannot be used to seek.
 - **Seek bar:** none (the default), thin, thick or wavy.
-- **Background:** one color, a glow, a gradient, or the blurred cover.
+- **Background:** one color, a glow, a gradient, or the blurred cover. With a light theme, the cover is mixed with more of the background color so dark text stays readable.
 - **Style choices are picked from pictures.** `Widget::pictured` lists the settings shown as cards and `Widget::choice_sample` draws each card with the widget's current colors.
 - **Rotation:** one turn takes 8 seconds for the record, 7 for the cassette reels and 20 for a spinning cover. This is slower than real devices on purpose.
 - **Settings without effect are hidden.** `music::relevant` decides this from the current choices.
 - **Controls:** always shown or on hover. Wave only and lyrics only always use hover.
 - **No lyrics:** the lyrics area is removed and the panel shrinks. In lyrics only, one line with the song title remains so the widget can still be found.
-- **Motion:** the panel redraws about 60 times a second while the wave, cover or lyrics are moving. Small backward jumps in the reported position are ignored so lyrics do not flicker.
-- **Templates:** Default, Compact (two lyric lines), Karaoke, Big wave, Big cover, Waves, Aurora, Halo, Vinyl, Cassette, Minimal, Lyrics, Neon and Night.
+- **Pulse:** the bass is compared with its average over about the last second (`Beat`). A jump makes the big cover, record or cassette up to 3% larger and the background glow reach further down. The panel never changes size.
+- **Moving background:** the glow or blurred cover drifts slowly by shifting texture coordinates, so no texture is rebuilt.
+- **Song changes** take 0.6 seconds. The title and cover change separately, because the cover usually arrives later; the old cover stays for up to a second while waiting. The record lifts its arm and the cassette rewinds.
+- **Still pictures:** each kind of motion has its own switch. When music stops, everything settles exactly on the still picture. A test compares every vertex. Templates keep these switches as they are.
+- **Redrawing:** the panel redraws about 60 times a second while the wave, cover or lyrics are moving, about 20 times when only the beat is, and 8 times otherwise. The background drifts slowly enough for any of these. Small backward jumps in the reported position are ignored so lyrics do not flicker.
+- **Templates:** Default, Compact (two lyric lines), Karaoke, Big wave, Big cover, Waves, Aurora, Halo, Vinyl, Cassette, Minimal, Lyrics, Neon, Night, Sunset and Fireflies.
 - **Saved widgets keep their look.** The default of every style setting must reproduce the original panel.
-- **Origin of the styles:** the last ten templates follow the player themes of Otoha Music (ytmr). That project is GPL-3.0-only, so only the visual ideas were used and the drawing code was written from scratch. Do not copy code from it.
+- **Origin of the styles:** the ten templates from Big cover to Night follow the player themes of Otoha Music (ytmr). That project is GPL-3.0-only, so only the visual ideas were used and the drawing code was written from scratch. Do not copy code from it.
 
 ### AI tokens
 
@@ -266,6 +270,7 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - [ ] Lyrics without timestamps in the running app.
 - [ ] The latest lyric scrolling with a real song. It has been checked by automated tests, and an earlier build was recorded with sample lines.
 - [ ] Hover controls and the music seek bar with a real mouse. They are covered by automated tests.
+- [ ] The music pulse and song changes with real songs. They were checked with a generated drum track and made-up songs.
 - [ ] Lyrics beside the cover with a real song. The layout has been checked with sample lines.
 - [ ] The music player on Linux with real sound and lyrics. Eight templates have been checked on a virtual screen with a sample MPRIS player.
 
@@ -277,4 +282,4 @@ All six widgets, shared alarms, templates, add-ons, multiple screens and six lan
 - Linux: no background blur, no native Wayland, x86-64 only.
 - The sound wave reacts to every app, because it captures the whole output device.
 - Antigravity's log format is undocumented and Claude Code's `get_usage` is experimental. Either can change without notice.
-- Music redraws at about 60 frames a second and uses noticeable CPU while playing: 8% to 26% of one core in short tests with one widget.
+- Music redraws at about 60 frames a second and uses noticeable CPU while playing: 8% to 26% of one core in short tests with one widget. With the wave off, a pulsing cover needs about 3 points of one core more than a still one.

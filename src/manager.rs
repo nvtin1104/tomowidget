@@ -744,7 +744,7 @@ fn detail(shared: &Shared, ui: &mut Ui, w: &dyn Widget, source: &str, state: &mu
         }
         templates(shared, ui, w, &cfg.copies[source], source, &values);
         // Add-on đứng ngay sau mẫu giao diện, còn nội dung cần xem thì đứng trước phần hình thức.
-        let first = |key: &str| ["shape", "tool", "show", "wave", "lyrics"].contains(&key);
+        let first = |key: &str| ["shape", "tool", "show", "wave", "lyrics", "beat"].contains(&key);
         let (extra, own): (Vec<_>, Vec<_>) = w
             .display_settings(&values)
             .into_iter()

@@ -4,6 +4,7 @@ mod art;
 mod backdrop;
 mod bar;
 mod lyrics;
+mod motion;
 mod session;
 mod settings;
 mod spectrum;
@@ -21,8 +22,9 @@ use eframe::egui::{
     vec2,
 };
 use lyrics::{Lookup, Lyrics};
+use motion::{Beat, Change, Drift};
 use serde_json::Value;
-use session::{Command, Playing, Track};
+use session::{Command, Cover, Playing, Track};
 pub use settings::{offered, relevant};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -49,6 +51,12 @@ const TURN: f32 = 20.;
 const RECORD_TURN: f32 = 8.;
 const REEL_TURN: f32 = 7.;
 const FRAME: Duration = Duration::from_millis(16);
+/// Nhịp chỉ làm hình đổi chừng một điểm ảnh mỗi lần, nên khi chỉ có nó thì vẽ thưa cho nhẹ máy.
+const BEAT_FRAME: Duration = Duration::from_millis(50);
+/// Nhịp làm hình to thêm nhiều nhất chừng này khi độ mạnh là 1.
+const SWELL: f32 = 0.02;
+/// Bài mới chưa có ảnh bìa thì giữ ảnh cũ trong chừng này giây, vì ảnh thường tới sau tên bài.
+const COVER_LATE: f32 = 1.;
 /// Thời gian chuyển sang câu tiếp theo.
 const GLIDE: f32 = 0.45;
 
@@ -69,8 +77,7 @@ struct Glide {
 impl Glide {
     /// Phần đã đi được, chậm ở hai đầu.
     fn part(&self) -> f32 {
-        let x = (self.age / GLIDE).clamp(0., 1.);
-        x * x * (3. - 2. * x)
+        motion::smooth(self.age / GLIDE)
     }
 }
 
@@ -91,6 +98,14 @@ struct Motion {
     arm: f32,
     /// Chỗ các ngọn sóng đã trôi tới.
     phase: f32,
+    beat: Beat,
+    drift: Drift,
+    /// Tên và ảnh bìa đổi riêng, vì ảnh thường tới sau.
+    names: Change<Track>,
+    covers: Change<Option<Arc<Cover>>>,
+    /// Phần đã phát ở khung hình trước, và lúc bài vừa đổi.
+    progress: f32,
+    left_at: f32,
     /// Khung đang có chỗ cho lời.
     words: bool,
     /// Các câu đang thấy và mốc của chúng, để bấm vào thì tua tới.
@@ -224,11 +239,13 @@ impl Widget for Music {
         if let Some(now) = scene.now.as_mut().map(Arc::make_mut) {
             now.cover = Some(art::demo_cover());
         }
+        let sway = motion::Sway::default();
         let layout = Layout::new(&v, area.min, true);
         let motion = Motion { levels: demo_levels(&v), phase: 1.3, ..Default::default() };
         let cover = scene.cover();
         if key == "backdrop" {
-            return backdrop::draw(&p, area, &v, scene.accent(&v), cover, (1., 0.6));
+            let source = backdrop::Source { accent: scene.accent(&v), cover };
+            return backdrop::draw(&p, area, &v, source, None, sway, (1., 0.6));
         }
         p.rect_filled(area, 5., v.color("window.background"));
         let inner = area.shrink2(vec2(12., 7.));
@@ -299,11 +316,18 @@ impl Widget for Music {
         }
         motion.heard = scene.now.as_ref().map(|now| (now.track.clone(), scene.at));
 
+        let changing = scene.follow(&mut motion, v, dt);
         let turn = layout.turn(v).filter(|_| running);
         if let Some(turn) = turn {
             motion.angle = (motion.angle + dt * TAU / turn) % TAU;
         }
-        let rest = if running || demo { 1. } else { 0. };
+        if let Some((_, part)) = motion.names.before().filter(|_| layout.kind == Kind::Cassette) {
+            // Tua băng về đầu: lõi quay ngược, nhanh nhất ở giữa chừng.
+            motion.angle = (motion.angle - dt * 90. * part * (1. - part)) % TAU;
+        }
+        // Đổi bài thì nhấc cần lên rồi mới hạ xuống.
+        let lifted = motion.names.before().is_some() && motion.names.age < motion::CHANGE / 2.;
+        let rest = if (running && !lifted) || demo { 1. } else { 0. };
         let swinging = layout.kind == Kind::Vinyl && motion.arm != rest;
         if swinging {
             motion.arm += (rest - motion.arm) * (1. - (-dt / 0.18).exp());
@@ -311,13 +335,22 @@ impl Widget for Music {
                 motion.arm = rest;
             }
         }
+        let beating = running && v.bool("beat") && layout.pulses(v);
+        let sound = (running && (layout.waving || beating))
+            .then(|| spectrum::listen(if layout.waving { v.f32("wave_bars") as usize } else { 0 }));
+        if v.bool("beat") {
+            let bass = sound.as_ref().filter(|_| beating).map_or(0., |s| s.bass);
+            motion.beat.feel(bass, dt);
+        } else {
+            motion.beat = Beat::default();
+        }
+        let drifting = motion.drift.step(running && backdrop::drifts(v), dt);
         if layout.waving {
             let target = if demo {
                 demo_levels(v)
-            } else if running {
+            } else if let Some(sound) = sound {
                 let gain = v.f32("wave_gain");
-                let bands = spectrum::bands(v.f32("wave_bars") as usize);
-                bands.into_iter().map(|l| (l * gain).min(1.)).collect()
+                sound.bands.into_iter().map(|l| (l * gain).min(1.)).collect()
             } else {
                 vec![0.; v.f32("wave_bars") as usize]
             };
@@ -333,7 +366,9 @@ impl Widget for Music {
             scene.interact(ui, &layout, inside);
         }
         motion.lines.clear();
-        let moving = scene.draw(ui.painter(), &layout, v, &mut motion, Some(dt));
+        let moving = scene.draw(ui.painter(), &layout, v, &mut motion, Some(dt)) || changing;
+        motion.progress = scene.progress().unwrap_or(0.);
+        let pulsing = beating || motion.beat.level > 0.;
         let settling = motion.levels.iter().any(|l| *l > 0.004) && layout.waving;
         let lines = std::mem::take(&mut motion.lines);
         drop(motion);
@@ -356,7 +391,10 @@ impl Widget for Music {
         let turning = turn.is_some() || swinging;
         if moving || (settling && !demo) || (running && layout.waving) || turning {
             ui.ctx().request_repaint_after(FRAME);
-        } else if running {
+        } else if pulsing {
+            ui.ctx().request_repaint_after(BEAT_FRAME);
+        } else if running || drifting {
+            // Nền trôi rất chậm nên nhịp vẽ của đồng hồ bài hát là đủ.
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         } else if cx.preview {
             // Mục đang ẩn thì không ai báo vẽ lại khi có bài mới.
@@ -569,6 +607,11 @@ impl Layout {
         picture && v.str("cover_motion") == "spin"
     }
 
+    /// Có hình lớn hoặc ánh sáng nền để phập phồng theo nhịp.
+    fn pulses(&self, v: &Values) -> bool {
+        self.art.is_some() || v.str("backdrop") == "glow"
+    }
+
     /// Số giây hình quay hết một vòng khi nhạc đang phát.
     fn turn(&self, v: &Values) -> Option<f32> {
         match self.kind {
@@ -593,7 +636,7 @@ impl Layout {
         // Khung cao thấp khác nhau nhiều, nên chiều cao là phần của khung.
         let high = area.height() * (v.f32("wave_height") / 120.).min(1.);
         let mut middle = area.bottom() - high / 2.;
-        if ["mirror", "string"].contains(&style) {
+        if ["mirror", "string", "glow"].contains(&style) {
             middle = self.art.map_or(area.center().y, |art| art.center().y);
             middle = middle.clamp(area.top() + high / 2., area.bottom() - high / 2.);
         }
@@ -626,6 +669,9 @@ struct Scene {
     hovered: Option<usize>,
     /// Độ rõ của các nút điều khiển.
     controls: f32,
+    /// Tên và ảnh bìa của bài trước cùng phần đã chuyển xong, khi vừa đổi bài.
+    old_names: Option<(Track, f32)>,
+    old_cover: Option<(Option<Arc<Cover>>, f32)>,
 }
 
 impl Scene {
@@ -668,6 +714,35 @@ impl Scene {
             }))),
             ..Self::default()
         }
+    }
+
+    /// Theo dõi việc đổi bài để chuyển từ từ. Trả về `true` khi còn đang chuyển.
+    fn follow(&mut self, motion: &mut Motion, v: &Values, dt: f32) -> bool {
+        let on = v.bool("change");
+        let track = self.now.as_ref().map(|now| &now.track);
+        if motion.names.follow(track, |a, b| a == b, on, dt) {
+            motion.left_at = motion.progress;
+        }
+        let waiting = on
+            && motion.names.age < COVER_LATE
+            && self.now.as_ref().is_some_and(|now| now.cover.is_none())
+            && matches!(motion.covers.now, Some(Some(_)));
+        if waiting && let Some(now) = self.now.as_mut().map(Arc::make_mut) {
+            now.cover = motion.covers.now.clone().flatten();
+        }
+        let cover = self.now.as_ref().map(|now| now.cover.clone());
+        let same = |a: &Option<Arc<Cover>>, b: &Option<Arc<Cover>>| {
+            a.as_ref().map(Arc::as_ptr) == b.as_ref().map(Arc::as_ptr)
+        };
+        motion.covers.follow(cover.as_ref(), same, on, dt);
+        self.old_names = motion.names.before().map(|(old, part)| (old.clone(), part));
+        self.old_cover = motion.covers.before().map(|(old, part)| (old.clone(), part));
+        waiting || self.old_names.is_some() || self.old_cover.is_some()
+    }
+
+    /// Ảnh bìa cũ và phần còn lại của nó.
+    fn leaving(&self) -> art::Leaving<'_> {
+        self.old_cover.as_ref().map(|(cover, part)| (cover.as_ref(), 1. - part))
     }
 
     /// `inside`: chuột đang ở trong khung.
@@ -717,14 +792,19 @@ impl Scene {
         }
     }
 
-    fn cover(&self) -> Option<&Arc<session::Cover>> {
+    fn cover(&self) -> Option<&Arc<Cover>> {
         self.now.as_ref()?.cover.as_ref()
     }
 
+    /// Màu nhấn, chuyển dần từ bài cũ sang bài mới.
     fn accent(&self, v: &Values) -> Color32 {
-        match self.cover().filter(|_| v.str("accent_tint") == "cover") {
-            Some(cover) => readable(cover.color, v.color("window.background")),
-            None => v.color("accent"),
+        self.blend(accent_of(v, self.cover()), |old| accent_of(v, old))
+    }
+
+    fn blend(&self, now: Color32, color: impl Fn(Option<&Arc<Cover>>) -> Color32) -> Color32 {
+        match &self.old_cover {
+            Some((old, part)) => color(old.as_ref()).lerp_to_gamma(now, *part),
+            None => now,
         }
     }
 
@@ -735,14 +815,16 @@ impl Scene {
     }
 
     fn wave_look<'a>(&self, v: &'a Values, layout: &Layout, motion: &Motion) -> wave::Look<'a> {
-        let cover = self.cover().filter(|_| v.str("wave_tint") == "cover");
-        let (played, rest) = match cover {
-            Some(cover) => {
+        let colors = |cover: Option<&Arc<Cover>>| match cover {
+            Some(cover) if v.str("wave_tint") == "cover" => {
                 let color = readable(cover.color, v.color("window.background"));
                 (color, theme::tint(color, 0.35))
             }
-            None => (v.color("wave_color"), v.color("wave_rest")),
+            _ => (v.color("wave_color"), v.color("wave_rest")),
         };
+        let (played, rest) = colors(self.cover());
+        let (played, rest) =
+            (self.blend(played, |old| colors(old).0), self.blend(rest, |old| colors(old).1));
         let clear = |c| theme::tint(c, v.f32("wave_opacity"));
         wave::Look {
             style: match v.str("wave_style") {
@@ -762,8 +844,11 @@ impl Scene {
     /// Vẽ nền riêng và sóng nằm sau nội dung.
     fn draw_back(&self, p: &Painter, layout: &Layout, v: &Values, motion: &Motion, opacity: f32) {
         if backdrop::custom(v) {
-            let (accent, cover) = (self.accent(v), self.cover());
-            backdrop::draw(p, layout.frame, v, accent, cover, (opacity, layout.s));
+            let source = |cover| backdrop::Source { accent: accent_of(v, cover), cover };
+            let old = self.leaving().map(|(cover, left)| (source(cover), left));
+            let sway = motion.drift.sway(motion.beat.level * v.f32("beat_size").min(1.));
+            let (now, clear) = (source(self.cover()), (opacity, layout.s));
+            backdrop::draw(p, layout.frame, v, now, old, sway, clear);
         }
         if layout.waving && !layout.ring && layout.wave.is_none() {
             let mut look = self.wave_look(v, layout, motion);
@@ -882,6 +967,8 @@ impl Scene {
     fn picture<'a>(&'a self, layout: &Layout, v: &'a Values, motion: &Motion) -> art::Picture<'a> {
         art::Picture {
             cover: self.cover(),
+            old: self.leaving(),
+            moving: false,
             shape: v.str("cover_shape"),
             angle: layout.spins(v).then_some(motion.angle),
             line: v.color("label_color"),
@@ -892,8 +979,13 @@ impl Scene {
 
     fn draw_art(&self, p: &Painter, layout: &Layout, v: &Values, motion: &Motion) {
         let Some(area) = layout.art else { return };
-        let accent = self.accent(v);
-        let progress = self.progress().unwrap_or(0.);
+        let mut progress = self.progress().unwrap_or(0.);
+        if let Some((_, part)) = &self.old_names {
+            // Kim và băng chạy về đầu bài thay vì nhảy.
+            progress = motion.left_at + (progress - motion.left_at) * part;
+        }
+        let swell = 1. + SWELL * v.f32("beat_size") * motion.beat.level;
+        let moving = swell != 1.;
         let mut rect = area;
         if layout.ring {
             // Hình phải nằm trọn trong vòng, kể cả bốn góc của ảnh vuông.
@@ -908,35 +1000,59 @@ impl Scene {
             let look = self.wave_look(v, layout, motion);
             wave::ring(p, area.center(), (half * INNER, half), &motion.levels, &look);
         }
+        // Băng tự phóng to, vì cỡ chữ trên nhãn phải giữ nguyên.
+        if moving && layout.kind != Kind::Cassette {
+            rect = Rect::from_center_size(rect.center(), rect.size() * swell);
+        }
         match layout.kind {
             Kind::Vinyl => {
-                let arm = (motion.arm, progress);
-                art::record(p, rect, self.cover(), accent, motion.angle, arm);
+                let look = art::Record {
+                    cover: self.cover(),
+                    old: self.leaving(),
+                    accent: self.accent(v),
+                    angle: motion.angle,
+                    arm: motion.arm,
+                    progress,
+                    moving,
+                };
+                art::record(p, rect, &look);
             }
             Kind::Cassette => {
-                let (title, artist) = self.names();
+                let (title, artist, clear) = self.names();
                 let back = v.color("window.background");
                 let look = tape::Tape {
                     title: &title,
                     artist: &artist,
                     fonts: &|size, strong, color| face(v, size, strong, color),
-                    accent,
+                    clear,
+                    // Vỏ là ảnh dựng sẵn theo màu, nên chồng hai ảnh chứ không pha màu từng lúc.
+                    accent: accent_of(v, self.cover()),
+                    old: self.leaving().map(|(cover, left)| (accent_of(v, cover), left)),
+                    swell,
                     shell: v.color("digits").lerp_to_gamma(back, 0.2),
                     progress,
                     angle: motion.angle,
                 };
                 tape::cassette(p, rect, &look);
             }
-            _ => art::picture(p, rect, &self.picture(layout, v, motion)),
+            _ => {
+                let look = art::Picture { moving, ..self.picture(layout, v, motion) };
+                art::picture(p, rect, &look);
+            }
         }
     }
 
-    /// Tên bài và ca sĩ.
-    fn names(&self) -> (String, String) {
-        match &self.now {
-            Some(now) => (now.track.title.clone(), lyrics::clean_artist(&now.track.artist)),
-            None => (t("Chưa có nhạc đang phát").into(), String::new()),
-        }
+    /// Tên bài, ca sĩ và độ rõ. Khi đổi bài, tên cũ mờ hẳn rồi tên mới mới hiện.
+    fn names(&self) -> (String, String, f32) {
+        let Some(now) = &self.now else {
+            return (t("Chưa có nhạc đang phát").into(), String::new(), 1.);
+        };
+        let (track, clear) = match &self.old_names {
+            Some((old, part)) if *part < 0.5 => (old, 1. - 2. * part),
+            Some((_, part)) => (&now.track, 2. * part - 1.),
+            None => (&now.track, 1.),
+        };
+        (track.title.clone(), lyrics::clean_artist(&track.artist), clear)
     }
 
     /// Tên bài đứng riêng, dưới hình hoặc chiếm cả khung.
@@ -944,38 +1060,40 @@ impl Scene {
         let Some(area) = layout.title else { return };
         let s = layout.s;
         let (text, label) = (v.color("digits"), v.color("label_color"));
-        let (title, artist) = self.names();
+        let (title, artist, clear) = self.names();
         let mut rows = vec![];
         if layout.kind == Kind::Text {
-            rows.push((artist, face(v, 13. * s, false, self.accent(v)), 1));
-            rows.push((title, face(v, 25. * s, true, text), 2));
+            rows.push((artist, face(v, 13. * s, false, self.accent(v)), 1, clear));
+            rows.push((title, face(v, 25. * s, true, text), 2, clear));
             if let Some(now) = self.now.as_deref().filter(|_| v.bool("times")) {
-                rows.push((self.times(now), face(v, 15. * s, false, label), 1));
+                rows.push((self.times(now), face(v, 15. * s, false, label), 1, 1.));
             }
         } else {
-            rows.push((title, face(v, 15.5 * s, true, text), 1));
-            rows.push((artist, face(v, 12.5 * s, false, label), 1));
+            rows.push((title, face(v, 15.5 * s, true, text), 1, clear));
+            rows.push((artist, face(v, 12.5 * s, false, label), 1, clear));
         }
         let align = align(v, layout.kind);
         let x = align.align_size_within_range(0., area.x_range()).min;
         let galleys: Vec<_> = rows
             .into_iter()
             .filter(|(words, ..)| !words.is_empty())
-            .map(|(words, format, lines)| {
+            .map(|(words, format, lines, clear)| {
                 let mut job = LayoutJob::single_section(words, format);
                 job.wrap.max_width = area.width();
                 job.wrap.max_rows = lines;
                 // Một hàng thì cắt ở chữ cái cuối còn vừa, hai hàng thì xuống hàng theo từ.
                 job.wrap.break_anywhere = lines == 1;
                 job.halign = align;
-                p.layout_job(job)
+                (p.layout_job(job), clear)
             })
             .collect();
         let gap = 3. * s;
-        let height: f32 = galleys.iter().map(|g| g.size().y + gap).sum::<f32>() - gap;
+        let height: f32 = galleys.iter().map(|(g, _)| g.size().y + gap).sum::<f32>() - gap;
         let mut y = area.center().y - height / 2.;
-        for galley in galleys {
+        for (galley, clear) in galleys {
             let next = y + galley.size().y + gap;
+            let mut p = p.clone();
+            p.multiply_opacity(clear);
             p.galley(pos2(x, y), galley, text);
             y = next;
         }
@@ -1000,41 +1118,43 @@ impl Scene {
             job.wrap = TextWrapping::truncate_at_width(width);
             p.layout_job(job)
         };
-        let lines: Vec<(Arc<Galley>, Color32)> = match self.now.as_deref() {
-            Some(now) if layout.brief => {
-                let words = [now.track.title.clone(), lyrics::clean_artist(&now.track.artist)];
+        let (title, artist, clear) = self.names();
+        let lines: Vec<(Arc<Galley>, Color32, f32)> = match self.now.as_deref() {
+            Some(_) if layout.brief => {
+                let words = [title, artist];
                 let words = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>();
-                vec![(line(words.join("  ·  "), 13., false, label, width), label)]
+                vec![(line(words.join("  ·  "), 13., false, label, width), label, clear)]
             }
             Some(now) => {
                 // Không có hàng nút thì thời gian tạm thay tên ca sĩ khi cần tới.
                 let busy = self.dragging.is_some() || self.controls > 0.5;
                 let second = if hover && busy && v.bool("times") {
-                    self.times(now)
+                    (self.times(now), 1.)
                 } else {
-                    lyrics::clean_artist(&now.track.artist)
+                    (artist, clear)
                 };
                 [
-                    (now.track.title.clone(), 14.5, true, text, width),
-                    (second, 12., false, label, below),
+                    (title, 14.5, true, text, width, clear),
+                    (second.0, 12., false, label, below, second.1),
                 ]
                 .into_iter()
                 .filter(|(words, ..)| !words.is_empty())
-                .map(|(words, size, strong, color, width)| {
-                    (line(words, size, strong, color, width), color)
+                .map(|(words, size, strong, color, width, clear)| {
+                    (line(words, size, strong, color, width), color, clear)
                 })
                 .collect()
             }
             None => {
-                let words = t("Chưa có nhạc đang phát").into();
-                vec![(line(words, 13., false, label, width), label)]
+                vec![(line(title, 13., false, label, width), label, 1.)]
             }
         };
         let gap = 3. * s;
-        let height: f32 = lines.iter().map(|(g, _)| g.size().y + gap).sum::<f32>() - gap;
+        let height: f32 = lines.iter().map(|(g, ..)| g.size().y + gap).sum::<f32>() - gap;
         let mut y = area.center().y - height / 2.;
-        for (galley, color) in lines {
+        for (galley, color, clear) in lines {
             let next = y + galley.size().y + gap;
+            let mut p = p.clone();
+            p.multiply_opacity(clear);
             p.galley(pos2(area.left(), y), galley, color);
             y = next;
         }
@@ -1184,6 +1304,14 @@ fn face(v: &Values, size: f32, strong: bool, color: Color32) -> TextFormat {
     theme::text_format(v.str("font"), size, strong, color)
 }
 
+/// Màu nhấn của bài có ảnh bìa này.
+fn accent_of(v: &Values, cover: Option<&Arc<Cover>>) -> Color32 {
+    match cover.filter(|_| v.str("accent_tint") == "cover") {
+        Some(cover) => readable(cover.color, v.color("window.background")),
+        None => v.color("accent"),
+    }
+}
+
 /// Chỉnh độ sáng của `color` cho đủ nổi trên nền `back`, giữ sắc màu.
 fn readable(color: Color32, back: Color32) -> Color32 {
     let dark = theme::is_dark(back);
@@ -1270,7 +1398,8 @@ mod tests {
 
     #[test]
     fn every_style_and_state_draws() {
-        for style in ["bars", "mirror", "line", "dots", "flow", "string", "ring"] {
+        for style in ["bars", "mirror", "line", "dots", "flow", "string", "ring", "glow", "sparks"]
+        {
             let v = values(&[("wave_style", style.into())]);
             let mut motion = Motion { levels: demo_levels(&v), ..Default::default() };
             assert!(draw(&Scene::demo(&v), &v, &mut motion).contains(&"1:24".to_owned()));
@@ -1613,8 +1742,8 @@ mod tests {
             let all = Music::default().display_settings(&values(&[("show", show.into())]));
             all.iter().map(|g| g.fields[0].key.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(keys("wave"), ["show", "wave", "scale"]);
-        assert_eq!(keys("lyrics"), ["show", "lyrics", "scale"]);
+        assert_eq!(keys("wave"), ["show", "wave", "beat", "scale"]);
+        assert_eq!(keys("lyrics"), ["show", "lyrics", "beat", "scale"]);
     }
 
     #[test]
@@ -1636,6 +1765,131 @@ mod tests {
         assert!(!has(&[("cover", false.into())], "cover_shape"));
     }
 
+    /// Mọi đỉnh tam giác gửi cho card đồ họa, để so chính xác hai hình.
+    fn drawn(ctx: &Context, scene: &Scene, v: &Values, motion: &mut Motion) -> Vec<[u32; 5]> {
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
+            let layout = Layout::new(v, Pos2::ZERO, true);
+            scene.draw_back(ui.painter(), &layout, v, motion, 0.8);
+            scene.draw(ui.painter(), &layout, v, motion, None);
+        });
+        frame.textures_delta.clear();
+        let mut all = Vec::new();
+        for part in ctx.tessellate(frame.shapes, 1.) {
+            let eframe::egui::epaint::Primitive::Mesh(mesh) = part.primitive else { continue };
+            all.extend(mesh.vertices.iter().map(|at| {
+                let [x, y, u, v] = [at.pos.x, at.pos.y, at.uv.x, at.uv.y].map(f32::to_bits);
+                [x, y, u, v, u32::from_le_bytes(at.color.to_array())]
+            }));
+        }
+        all
+    }
+
+    #[test]
+    fn stopped_music_looks_exactly_like_the_still_picture() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        for name in LAYOUTS {
+            for backdrop in ["plain", "glow", "gradient", "cover"] {
+                let v = values(&[("layout", name.into()), ("backdrop", backdrop.into())]);
+                let scene = Scene::demo(&v);
+                let still = drawn(&ctx, &scene, &v, &mut Motion::default());
+                let mut motion = Motion::default();
+                let step = |motion: &mut Motion, on: bool| {
+                    motion.beat.feel(if on { 0.3 } else { 0. }, 0.016);
+                    motion.drift.step(on && backdrop::drifts(&v), 0.016);
+                };
+                for _ in 0..10 {
+                    step(&mut motion, true);
+                }
+                let lively = Layout::new(&v, Pos2::ZERO, true).pulses(&v) || backdrop::drifts(&v);
+                let now = drawn(&ctx, &scene, &v, &mut motion);
+                assert_eq!(now != still, lively, "{name} {backdrop}");
+                for _ in 0..200 {
+                    step(&mut motion, false);
+                }
+                assert!(drawn(&ctx, &scene, &v, &mut motion) == still, "{name} {backdrop}");
+            }
+        }
+    }
+
+    #[test]
+    fn pulses_never_leave_the_frame() {
+        for name in ["cover", "vinyl", "cassette", "side"] {
+            let v = values(&[("layout", name.into()), ("art_size", 1.into())]);
+            let l = Layout::new(&v, Pos2::ZERO, true);
+            let most = 1. + SWELL * 1.5;
+            assert!(most <= 1.031);
+            let art = l.art.unwrap();
+            let big = Rect::from_center_size(art.center(), art.size() * most);
+            assert!(l.frame.contains_rect(big), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_new_song_replaces_the_old_one_gradually() {
+        let cover = |r| {
+            let image = eframe::egui::ColorImage::filled([2, 2], Color32::from_rgb(r, 90, 90));
+            Some(Arc::new(Cover { color: image.pixels()[0], image, large: None }))
+        };
+        let v = values(&[("accent_tint", "cover".into()), ("layout", "cover".into())]);
+        let mut motion = Motion::default();
+        let mut step = |title: &str, cover: &Option<Arc<Cover>>, v: &Values| {
+            let mut now = session::tests::playing(12., Some(100.));
+            (now.track.title, now.cover) = (title.into(), cover.clone());
+            let mut scene = Scene { now: Some(Arc::new(now)), ..Scene::default() };
+            let changing = scene.follow(&mut motion, v, 0.1);
+            (scene, changing)
+        };
+        let (first, second) = (cover(250), cover(160));
+        assert!(!step("a", &first, &v).1);
+        // Tên đổi trước, ảnh cũ ở lại cho tới khi ảnh mới tới.
+        let (scene, changing) = step("b", &None, &v);
+        assert!(changing && scene.leaving().is_none());
+        assert_eq!((scene.names().0.as_str(), scene.names().2), ("a", 1.));
+        assert_eq!(scene.cover().map(Arc::as_ptr), first.as_ref().map(Arc::as_ptr));
+        let (scene, _) = step("b", &second, &v);
+        assert_eq!(scene.accent(&v), accent_of(&v, first.as_ref()));
+        let mut last = 1.;
+        for _ in 0..5 {
+            let (scene, changing) = step("b", &second, &v);
+            let left = scene.leaving().unwrap().1;
+            assert!(changing && left < last);
+            last = left;
+        }
+        let (scene, changing) = step("b", &second, &v);
+        assert!(!changing && scene.leaving().is_none());
+        assert_eq!((scene.names().0.as_str(), scene.names().2), ("b", 1.));
+        assert_eq!(scene.accent(&v), accent_of(&v, second.as_ref()));
+        // Bài không có ảnh thì chỉ đợi một lúc.
+        assert!(step("c", &None, &v).0.cover().is_some());
+        for _ in 0..20 {
+            step("c", &None, &v);
+        }
+        let (scene, changing) = step("c", &None, &v);
+        assert!(!changing && scene.cover().is_none());
+        // Tắt đi thì đổi ngay.
+        let off = values(&[("change", false.into())]);
+        assert!(!step("d", &first, &off).1);
+    }
+
+    #[test]
+    fn motion_settings_show_only_where_they_matter() {
+        let on = |key: &str, changes: &[(&str, Value)]| relevant(key, &values(changes));
+        // Hàng ngang nền một màu không có gì phập phồng, nên cũng không nghe loa vì nó.
+        assert!(!on("beat", &[]) && !on("drift", &[]) && on("change", &[]));
+        assert!(on("beat", &[("layout", "vinyl".into())]));
+        assert!(!on("drift", &[("layout", "vinyl".into())]));
+        assert!(on("beat", &[("backdrop", "glow".into())]));
+        let off = [("backdrop", "glow".into()), ("beat", false.into())];
+        assert!(on("beat", &off) && !on("beat_size", &off));
+        assert!(on("drift", &[("backdrop", "cover".into())]));
+        for name in LAYOUTS {
+            let v = values(&[("layout", name.into())]);
+            let pulses = Layout::new(&v, Pos2::ZERO, true).pulses(&v);
+            assert_eq!(relevant("beat", &v), pulses, "{name}");
+        }
+    }
+
     #[test]
     fn cover_colors_stay_readable() {
         let light = |c: Color32| !theme::is_dark(c);
@@ -1653,11 +1907,12 @@ mod tests {
         let mut stored = BTreeMap::from([
             ("lyrics_shift".to_owned(), Value::from(1.5)),
             ("wave_bars".to_owned(), Value::from(90.)),
+            ("beat".to_owned(), Value::from(false)),
         ]);
         for template in music.templates() {
             template.apply(&music.settings(), &mut stored);
             let v = Values::resolve(&all_settings(&music), &stored);
-            assert_eq!(v.f64("lyrics_shift"), 1.5);
+            assert_eq!((v.f64("lyrics_shift"), v.bool("beat")), (1.5, false));
             // Giá trị của mẫu phải hợp lệ, nếu không sẽ lặng lẽ về mặc định.
             for (key, value) in &template.values {
                 assert_eq!(v.0.get(key), Some(value), "{}: {key}", template.name);

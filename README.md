@@ -13,13 +13,13 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 | **Clock** | Minimal, with date, or analog. All clocks share one alarm schedule. |
 | **Countdown** | Counts down a duration or to a date. Run several at once. |
 | **Stopwatch** | Measures elapsed time. |
-| **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics, in 14 ready-made looks. |
+| **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics, in 16 ready-made looks. |
 | **AI tokens** | Daily token chart for Claude Code, Codex or Antigravity. |
 | **AI limits** | How much of your 5-hour and weekly limits you have used. |
 
 ### Highlights
 
-- **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics. Pick from 14 templates, including a big cover, a spinning record, a cassette and lyrics beside the cover, or mix your own from seven wave styles, three seek bars and four backgrounds.
+- **Music that moves.** The sound wave follows the real audio and doubles as a seek bar. Lyrics scroll with the song; click a line to jump to it. Show everything, only the wave, or only the lyrics. Big covers, records and background lights pulse with the beat, and a new song fades in. Pick from 16 templates, including a big cover, a spinning record, a cassette and lyrics beside the cover, or mix your own from nine wave styles, three seek bars and four backgrounds.
 - **Alarms that keep working.** Alarms ring even when every clock is hidden, as long as TomoWidget is running. Use a built-in sound or upload your own.
 - **Color themes.** Pick from six themes, five dark and one light, on first launch or later in Settings. The app and your widgets change together, and colors you chose yourself stay.
 - **Your style.** Start from a template, then adjust fonts, colors, sizes, transparency and blur. Add a cat, dog, rabbit or bear frame to any clock or timer.
@@ -87,7 +87,7 @@ TomoWidget has no account and no telemetry.
 | Settings and alarms | Stored on your computer in `%APPDATA%\TomoWidget\config`, or `~/.config/tomowidget` on Linux |
 | Song title, artist, album and length | Sent to `lrclib.net` to find lyrics. Turn off **Show lyrics from lrclib.net** to stop this. For YouTube, this is the video title and channel name. |
 | Cover art | On Linux, downloaded from the address the music app gives when it is not a file on your computer. On Windows, the music app provides the picture itself. |
-| Speaker audio | Analyzed in memory to draw the wave, never saved or sent |
+| Speaker audio | Analyzed in memory to draw the wave and find the beat, never saved or sent. With the wave turned off, a big cover, record, cassette or glowing background still listens while music plays; turn off **Pulse with the beat** to stop this. |
 | AI tool logs | Read on your computer, never changed or sent |
 | AI limits | Requested by the official Claude Code or Antigravity tool using its own sign-in. TomoWidget does not read your credentials. |
 

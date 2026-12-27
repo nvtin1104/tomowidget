@@ -92,7 +92,7 @@ pub struct Template {
 }
 
 /// Các mục mẫu không động tới: chúng nói về cách dùng chứ không phải hình thức.
-const KEPT_BY_TEMPLATES: [&str; 11] = [
+const KEPT_BY_TEMPLATES: [&str; 15] = [
     "window.lock",
     "scale",
     "precision",
@@ -102,6 +102,11 @@ const KEPT_BY_TEMPLATES: [&str; 11] = [
     "volume",
     // Lệch bao nhiêu là do app phát nhạc và loa.
     "lyrics_shift",
+    // Ai không thích hình động thì đổi mẫu cũng không bị bật lại.
+    "beat",
+    "beat_size",
+    "drift",
+    "change",
     // Add-on chọn riêng, đi cùng giao diện nào cũng được.
     "shape",
     "shape_eyes",

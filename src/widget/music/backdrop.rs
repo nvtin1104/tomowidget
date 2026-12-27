@@ -1,6 +1,7 @@
 //! Nền của khung: ánh sáng từ trên xuống, chuyển màu, hoặc ảnh bìa làm mờ.
 
 use super::art;
+use super::motion::Sway;
 use super::session::Cover;
 use crate::widget::{Values, border};
 use eframe::egui::{
@@ -18,17 +19,53 @@ pub fn custom(v: &Values) -> bool {
     v.str("backdrop") != "plain"
 }
 
-/// Vẽ nền và viền kín `rect`. `opacity` là độ đậm, `s` là tỉ lệ của góc bo.
+/// Nền này có gì để trôi theo nhạc. Chuyển màu thì đứng yên.
+pub fn drifts(v: &Values) -> bool {
+    v.bool("drift") && ["glow", "cover"].contains(&v.str("backdrop"))
+}
+
+/// Thứ nền lấy màu theo.
+#[derive(Clone, Copy)]
+pub struct Source<'a> {
+    pub accent: Color32,
+    pub cover: Option<&'a Arc<Cover>>,
+}
+
+/// Vẽ nền và viền kín `rect`. `old` là nền của bài trước và phần còn lại của nó, `opacity` là độ
+/// đậm, `s` là tỉ lệ của góc bo.
 pub fn draw(
     p: &Painter,
     rect: Rect,
     v: &Values,
-    accent: Color32,
-    cover: Option<&Arc<Cover>>,
+    now: Source<'_>,
+    old: Option<(Source<'_>, f32)>,
+    sway: Sway,
     (opacity, s): (f32, f32),
 ) {
-    let back = v.color("window.background");
     let radius = v.f32("window.radius") * s;
+    let old = old.filter(|_| ["glow", "cover"].contains(&v.str("backdrop")));
+    let mut under = opacity;
+    if let Some((_, left)) = old {
+        // Lớp dưới chỉ bù phần còn thiếu, để cả hai lớp chồng lên vẫn đậm đúng `opacity`.
+        let top = opacity * left;
+        under = if top < 1. { (opacity - top) / (1. - top) } else { 0. };
+    }
+    fill(p, rect, v, now, sway, (under, radius));
+    if let Some((old, left)) = old {
+        fill(p, rect, v, old, sway, (opacity * left, radius));
+    }
+    p.rect_stroke(rect, radius, border(p.ctx(), v), StrokeKind::Inside);
+}
+
+fn fill(
+    p: &Painter,
+    rect: Rect,
+    v: &Values,
+    Source { accent, cover }: Source<'_>,
+    sway: Sway,
+    (opacity, radius): (f32, f32),
+) {
+    let back = v.color("window.background");
     let kind = v.str("backdrop");
     // Chưa có ảnh bìa thì tạm dùng ánh sáng.
     let cover = cover.filter(|_| kind == "cover");
@@ -36,12 +73,19 @@ pub fn draw(
     let (look, uv) = match kind {
         "plain" => (None, full),
         "cover" if cover.is_some() => {
-            let (blur, dim) = (v.f32("backdrop_blur"), v.f32("backdrop_dim"));
+            let (blur, mut dim) = (v.f32("backdrop_blur"), v.f32("backdrop_dim"));
+            if v.palette().light {
+                // Ảnh bìa thường tối hơn giấy nhiều, phủ thêm thì chữ tối mới đọc được.
+                dim = 1. - (1. - dim) * 0.5;
+            }
             let look = key((back, [blur, dim].map(f32::to_bits)));
             let make = || blurred(&cover.unwrap().image, blur, back, dim);
             // Ảnh vuông phủ kín khung mà không méo.
             let size = rect.size() / rect.size().max_elem();
-            let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
+            // Phóng to một chút rồi mới dịch, nên không bao giờ ra khỏi mép ảnh.
+            let room = 0.16 * sway.amount;
+            let uv =
+                Rect::from_center_size(pos2(0.5, 0.5) + sway.way * room / 2., size * (1. - room));
             (Some(art::texture(p.ctx(), cover, look, make)), uv)
         }
         "gradient" => {
@@ -51,7 +95,11 @@ pub fn draw(
         }
         _ => {
             let make = || glow(back, accent);
-            (Some(art::texture(p.ctx(), None, key((back, accent, "glow")), make)), full)
+            // Dịch ngang thì vệt sáng đi sang bên; lấy ít chiều cao hơn thì sáng xuống sâu hơn.
+            let deep = 1. + 0.12 * (sway.amount + sway.way.y) + 0.14 * sway.beat;
+            let side = 0.3 * sway.way.x;
+            let uv = Rect::from_min_max(pos2(side, 0.), pos2(1. + side, 1. / deep));
+            (Some(art::texture(p.ctx(), None, key((back, accent, "glow")), make)), uv)
         }
     };
     let corners = CornerRadius::same(radius.round().min(255.) as u8);
@@ -64,7 +112,6 @@ pub fn draw(
             p.rect_filled(rect, radius, back.gamma_multiply(opacity));
         }
     }
-    p.rect_stroke(rect, radius, border(p.ctx(), v), StrokeKind::Inside);
 }
 
 fn key(look: impl Hash) -> u64 {

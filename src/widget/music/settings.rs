@@ -6,9 +6,10 @@ use crate::widget::clock::settings::{slider, toggle};
 use crate::widget::{FieldKind, SettingField, SettingGroup, Template, Values};
 use serde_json::Value;
 
-/// Mặc định của mọi mục phải giữ đúng hình thức cũ của widget đã đặt.
+/// Mặc định của mọi mục phải giữ đúng hình thức cũ của widget đã đặt. Chuyển động bật sẵn, vì khi
+/// nhạc dừng thì hình vẫn như cũ.
 pub fn schema() -> Vec<SettingGroup> {
-    vec![content(), wave(), lyrics(), look()]
+    vec![content(), wave(), lyrics(), motion(), look()]
 }
 
 fn content() -> SettingGroup {
@@ -81,6 +82,8 @@ fn wave() -> SettingGroup {
         ("flow", t("Đồi sóng")),
         ("string", t("Dây rung")),
         ("ring", t("Vòng quanh bìa")),
+        ("glow", t("Phát sáng")),
+        ("sparks", t("Hạt")),
     ];
     SettingGroup::new(
         t("Sóng nhạc"),
@@ -122,6 +125,18 @@ fn lyrics() -> SettingGroup {
             F::color("lyrics_color", t("Màu dòng đang hát"), Role::Text),
             F::color("lyrics_rest", t("Màu dòng khác"), Role::Muted),
             F::new("lyrics_shift", t("Hiện lời sớm hơn (giây)"), shift, 0.),
+        ],
+    )
+}
+
+fn motion() -> SettingGroup {
+    SettingGroup::new(
+        t("Chuyển động theo nhạc"),
+        vec![
+            toggle("beat", t("Phập phồng theo nhịp"), true),
+            slider("beat_size", t("Độ mạnh của nhịp"), [0.2, 1.5, 0.05], 1.),
+            toggle("drift", t("Nền chuyển động"), true),
+            toggle("change", t("Chuyển bài mượt"), true),
         ],
     )
 }
@@ -173,6 +188,8 @@ pub fn relevant(key: &str, v: &Values) -> bool {
     let ring = all && v.str("wave_style") == "ring" && ["cover", "vinyl"].contains(&layout);
     let behind = all && v.str("wave_place") == "back";
     let tint = v.str("wave_tint");
+    let shown = all && ["cover", "vinyl", "cassette", "side"].contains(&layout);
+    let lit = v.str("backdrop") == "glow";
     match key {
         // Chọn chỉ hiện sóng hoặc chỉ hiện lời thì các mục này không còn tác dụng.
         "wave" | "lyrics" | "controls" | "times" | "layout" | "bar" => all,
@@ -183,12 +200,15 @@ pub fn relevant(key: &str, v: &Values) -> bool {
         "text_align" => all && ["cover", "vinyl", "cassette", "text"].contains(&layout),
         "wave_place" => all && waving && !ring,
         "wave_height" => waving && !ring,
-        "wave_bars" => waving && !["flow", "string"].contains(&v.str("wave_style")),
+        "wave_bars" => waving && !["flow", "string", "sparks"].contains(&v.str("wave_style")),
         "wave_color" => waving && tint != "cover",
         "wave_second" => waving && tint == "two",
         "wave_rest" => waving && tint == "own" && !ring && !behind,
         _ if key.starts_with("wave_") => waving,
         _ if key.starts_with("lyrics_") => v.bool("lyrics") || v.str("show") == "lyrics",
+        "beat" => shown || lit,
+        "beat_size" => (shown || lit) && v.bool("beat"),
+        "drift" => lit || v.str("backdrop") == "cover",
         "accent" => v.str("accent_tint") != "cover",
         "backdrop_color" | "backdrop_angle" => v.str("backdrop") == "gradient",
         "backdrop_blur" | "backdrop_dim" => v.str("backdrop") == "cover",
@@ -412,6 +432,40 @@ pub fn templates() -> Vec<Template> {
                 ("accent", s("#8FA8FF")),
                 ("backdrop", s("glow")),
             ],
+        ),
+        make(
+            t("Hoàng hôn"),
+            solid("#1D1024", 16.),
+            vec![
+                ("layout", s("cover")),
+                ("art_size", n(0.8)),
+                ("wave_style", s("glow")),
+                ("wave_height", n(56.)),
+                ("wave_bars", n(28.)),
+                ("wave_tint", s("two")),
+                ("wave_color", s("#FF9A6B")),
+                ("wave_second", s("#FF5F8F")),
+                ("bar", s("none")),
+                ("accent", s("#FF9A6B")),
+                ("backdrop", s("glow")),
+            ],
+        ),
+        make(
+            t("Đom đóm"),
+            solid("#0C1612", 18.),
+            with(
+                wave_of("sparks", 100., 1.),
+                vec![
+                    ("layout", s("cover")),
+                    ("art_size", n(0.75)),
+                    ("cover_shape", s("round")),
+                    ("wave_tint", s("two")),
+                    ("wave_color", s("#F7D774")),
+                    ("wave_second", s("#8FE3A8")),
+                    ("accent", s("#F7D774")),
+                    ("backdrop", s("glow")),
+                ],
+            ),
         ),
     ]
 }

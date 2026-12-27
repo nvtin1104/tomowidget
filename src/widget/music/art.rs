@@ -102,8 +102,23 @@ fn cover_texture(p: &Painter, cover: &Arc<Cover>, side: f32) -> TextureId {
     }
 }
 
+/// Ảnh của bài trước (có thể trống) và phần còn lại của nó khi đang chuyển bài.
+pub type Leaving<'a> = Option<(Option<&'a Arc<Cover>>, f32)>;
+
+/// Ảnh kín `rect`. Hình đang phập phồng thì không làm tròn theo điểm ảnh, nếu không nó giật từng nấc.
+pub fn image(p: &Painter, id: TextureId, rect: Rect, radius: f32, moving: bool) {
+    let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
+    let mut shape = RectShape::filled(rect, CornerRadius::same(radius as u8), Color32::WHITE);
+    if moving {
+        shape = shape.with_round_to_pixels(false);
+    }
+    p.add(shape.with_texture(id, uv));
+}
+
+#[derive(Clone, Copy)]
 pub struct Picture<'a> {
     pub cover: Option<&'a Arc<Cover>>,
+    pub old: Leaving<'a>,
     /// "rounded", "square" hoặc "round".
     pub shape: &'a str,
     /// Góc xoay; `None` khi ảnh đứng yên.
@@ -112,9 +127,20 @@ pub struct Picture<'a> {
     pub line: Color32,
     pub back: Color32,
     pub scale: f32,
+    /// Đang phập phồng theo nhịp.
+    pub moving: bool,
 }
 
 pub fn picture(p: &Painter, rect: Rect, look: &Picture<'_>) {
+    still(p, rect, look);
+    if let Some((cover, left)) = look.old {
+        let mut p = p.clone();
+        p.multiply_opacity(left);
+        still(&p, rect, &Picture { cover, ..*look });
+    }
+}
+
+fn still(p: &Painter, rect: Rect, look: &Picture<'_>) {
     let s = look.scale;
     let half = rect.height() / 2.;
     let round = look.angle.is_some() || look.shape == "round";
@@ -137,9 +163,7 @@ pub fn picture(p: &Painter, rect: Rect, look: &Picture<'_>) {
             p.circle_filled(rect.center(), (half * 0.08).max(4. * s), look.back);
         }
     } else {
-        let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
-        let shape = RectShape::filled(rect, CornerRadius::same(radius as u8), Color32::WHITE);
-        p.add(shape.with_texture(id, uv));
+        image(p, id, rect, radius, look.moving);
     }
 }
 
@@ -189,22 +213,50 @@ fn vinyl() -> ColorImage {
     ColorImage::new([SIDE, SIDE], pixels.collect())
 }
 
-/// Đĩa đang xoay với nhãn là ảnh bìa. `arm` từ 0 (cần để bên ngoài) đến 1 (kim trên đĩa).
-pub fn record(
-    p: &Painter,
-    rect: Rect,
-    cover: Option<&Arc<Cover>>,
-    accent: Color32,
-    angle: f32,
-    (arm, progress): (f32, f32),
-) {
+/// Đĩa than với nhãn là ảnh bìa.
+pub struct Record<'a> {
+    pub cover: Option<&'a Arc<Cover>>,
+    pub old: Leaving<'a>,
+    pub accent: Color32,
+    pub angle: f32,
+    /// Từ 0 (cần để bên ngoài) đến 1 (kim trên đĩa).
+    pub arm: f32,
+    pub progress: f32,
+    /// Đang phập phồng theo nhịp.
+    pub moving: bool,
+}
+
+pub fn record(p: &Painter, rect: Rect, look: &Record<'_>) {
     let side = rect.width();
     let id = texture(p.ctx(), None, 1, vinyl);
-    let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
-    p.image(id, rect, uv, Color32::WHITE);
+    image(p, id, rect, 0., look.moving);
 
     let label = Rect::from_center_size(rect.center(), Vec2::splat(side * 0.42));
+    sticker(p, label, look.cover, look);
+    if let Some((cover, left)) = look.old {
+        let mut p = p.clone();
+        p.multiply_opacity(left);
+        sticker(&p, label, cover, look);
+    }
+    p.circle_filled(rect.center(), side * 0.016, Color32::from_gray(0xD0));
+
+    // Cần đĩa: để bên cạnh khi dừng, khi phát thì dịch dần vào trong theo bài.
+    let pivot = rect.left_top() + vec2(0.95, 0.07) * side;
+    let play = 99. + 15. * look.progress.clamp(0., 1.);
+    let way = Vec2::angled((84. + (play - 84.) * look.arm).to_radians());
+    let head = pivot + way * side * 0.62;
+    let (metal, dark) = (Color32::from_gray(0xC8), Color32::from_gray(0x30));
+    p.circle_filled(pivot, side * 0.055, dark);
+    p.line_segment([pivot - way * side * 0.07, head], Stroke::new((side * 0.016).max(1.), metal));
+    p.line_segment([head - way * side * 0.09, head], Stroke::new(side * 0.036, metal));
+    p.circle_filled(pivot, side * 0.03, metal);
+}
+
+/// Nhãn ở giữa đĩa.
+fn sticker(p: &Painter, label: Rect, cover: Option<&Arc<Cover>>, look: &Record<'_>) {
+    let (accent, angle) = (look.accent, look.angle);
     let half = label.width() / 2.;
+    let side = label.width() / 0.42;
     match cover {
         Some(cover) => {
             let id = cover_texture(p, cover, label.width());
@@ -227,18 +279,6 @@ pub fn record(
             }
         }
     }
-    p.circle_filled(rect.center(), side * 0.016, Color32::from_gray(0xD0));
-
-    // Cần đĩa: để bên cạnh khi dừng, khi phát thì dịch dần vào trong theo bài.
-    let pivot = rect.left_top() + vec2(0.95, 0.07) * side;
-    let play = 99. + 15. * progress.clamp(0., 1.);
-    let way = Vec2::angled((84. + (play - 84.) * arm).to_radians());
-    let head = pivot + way * side * 0.62;
-    let (metal, dark) = (Color32::from_gray(0xC8), Color32::from_gray(0x30));
-    p.circle_filled(pivot, side * 0.055, dark);
-    p.line_segment([pivot - way * side * 0.07, head], Stroke::new((side * 0.016).max(1.), metal));
-    p.line_segment([head - way * side * 0.09, head], Stroke::new(side * 0.036, metal));
-    p.circle_filled(pivot, side * 0.03, metal);
 }
 
 /// Chữ nhỏ không xuống hàng, căn theo `align`.
