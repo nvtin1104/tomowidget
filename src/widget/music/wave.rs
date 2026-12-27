@@ -248,7 +248,9 @@ fn glow(p: &Painter, area: Rect, levels: &[f32], tone: Tone, look: &Look<'_>) {
         for (reach, light) in [(halo, 0.22), (halo * 0.4, 0.4)] {
             let mut mesh = Mesh::default();
             for (i, at) in line.iter().enumerate() {
-                let color = theme::tint(tone.at(part(at.x)), light);
+                // Mờ dần ở hai đầu, không thì lúc im tiếng quầng bị cắt thẳng như một dải băng.
+                let end = (at.x - area.left()).min(area.right() - at.x) / halo.max(1.);
+                let color = theme::tint(tone.at(part(at.x)), light * end.clamp(0., 1.));
                 mesh.colored_vertex(pos2(at.x, at.y - reach), Color32::TRANSPARENT);
                 mesh.colored_vertex(*at, color);
                 mesh.colored_vertex(pos2(at.x, at.y + reach), Color32::TRANSPARENT);
