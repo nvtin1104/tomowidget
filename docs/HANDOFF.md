@@ -8,7 +8,7 @@ Written on 28 December 2026 for whoever continues this work. It covers what is n
 
 ## Where it stands
 
-All work is on the branch `claude/chia-se-file`. It starts from the color theme and music work (`claude/theme-va-nhac-ad5ab3`), so it contains both and is ahead of `main` (`536f0a3`, version 0.3.0). Nothing has been pushed or merged, and the version number has not changed.
+All work is on the branch `claude/chia-se-file`. It starts from the color theme and music work (`claude/theme-va-nhac-ad5ab3`), so it contains both and is ahead of `main` (`536f0a3`, version 0.3.0). The branch is on GitHub but not merged, and the version number has not changed.
 
 | Phase | What | State |
 |---|---|---|
