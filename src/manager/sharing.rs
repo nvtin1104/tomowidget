@@ -8,9 +8,9 @@ use crate::platform;
 use crate::theme::{self, Icon, colors};
 use crate::widget::Values;
 use crate::widget::share::firewall::{self, Wall};
-use crate::widget::share::hub::{Door, PORT, Peer, View, hub};
-use crate::widget::share::orbit::{face, spaced};
-use crate::widget::share::settings;
+use crate::widget::share::hub::{Door, Gate, PORT, Peer, View, Way, hub};
+use crate::widget::share::orbit::{face, reason, spaced, symbol, title};
+use crate::widget::share::{settings, tunnel};
 use eframe::egui::{self, Align, Align2, Id, Label, Layout, RichText, Sense, TextEdit, Ui, vec2};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -43,9 +43,11 @@ pub fn page(shared: &Shared, ui: &mut Ui, values: &Values) {
         if view.reached || !view.near.is_empty() {
             devices(ui, &view);
             nearby(shared, ui, values, &view);
+            apart(ui, &view);
             help(ui, &view);
         } else {
             help(ui, &view);
+            apart(ui, &view);
             devices(ui, &view);
             nearby(shared, ui, values, &view);
         }
@@ -297,6 +299,95 @@ fn address(ui: &mut Ui, view: &View) {
     ui.data_mut(|d| d.insert_temp(id, text));
 }
 
+/// Hai đường dùng khi các máy không chung mạng.
+fn apart(ui: &mut Ui, view: &View) {
+    heading(ui, t("Khi không cùng Wi-Fi"));
+    hub().look_for_tool();
+    // Cổng đang đóng thì không có gì để mở đường tới.
+    let ready = matches!(view.door, Door::Open(_));
+    theme::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        way(ui, view, Way::Far, ready);
+        let gate = view.ways.far;
+        if view.ways.tool == Some(false) && gate != Gate::Open {
+            muted(ui, t("Cần cài cloudflared, công cụ miễn phí của Cloudflare. Bấm Cài sẽ mở một cửa sổ chạy lệnh này:"));
+            let command = RichText::new(tunnel::INSTALL).monospace().size(11.5);
+            ui.add(Label::new(command.color(colors().text)).wrap());
+        }
+        muted(ui, t("File đi qua máy chủ của Cloudflare và được giải mã ở đó, nên đừng gửi thứ quá riêng tư. Cloudflare dành loại đường hầm này cho việc thử nghiệm nên có lúc không mở được. Đường hầm đóng khi bạn tắt chia sẻ, hoặc sau 30 phút không ai dùng."));
+        let terms = RichText::new(t("Điều khoản của Cloudflare")).size(12.).color(colors().accent);
+        if ui.link(terms.underline()).clicked() {
+            platform::open_url(tunnel::TERMS);
+        }
+        ui.separator();
+        way(ui, view, Way::Own, ready);
+        if let Some(air) = view.ways.air.as_ref().filter(|_| view.ways.own == Gate::Open) {
+            let text = tf("Tên mạng: {}", &air.name);
+            ui.add(Label::new(RichText::new(text).size(12.).color(colors().text)));
+            let text = tf("Mật khẩu: {}", &air.password);
+            ui.add(Label::new(RichText::new(text).size(12.).color(colors().text)));
+        }
+        let text = if cfg!(windows) {
+            t("Máy tính vẫn giữ Wi-Fi đang dùng, chỉ có thể ngắt một lúc khi bắt đầu. Mạng này không có Internet nên điện thoại có thể hỏi có muốn ở lại không, hãy chọn có.")
+        } else {
+            t("Nếu máy tính chỉ có một card Wi-Fi thì nó rời mạng đang dùng trong lúc phát, xong sẽ tự vào lại.")
+        };
+        muted(ui, text);
+    });
+}
+
+/// Tên, tình trạng và nút của một đường.
+fn way(ui: &mut Ui, view: &View, way: Way, ready: bool) {
+    let ways = &view.ways;
+    let gate = ways.gate(way);
+    let bare = way == Way::Far && ways.tool == Some(false);
+    let state = match (gate, way) {
+        (Gate::Shut, _) => String::new(),
+        (Gate::Opening, _) => t("Đang mở").into(),
+        (Gate::Open, Way::Far) => ways.host.clone().unwrap_or_default(),
+        (Gate::Open, _) => tf("Đang phát, {} máy đã vào", ways.inside),
+        (Gate::Failed(snag), _) => reason(way, snag).into(),
+    };
+    let button = match gate {
+        Gate::Opening => t("Hủy"),
+        Gate::Open => t("Đóng"),
+        _ if bare => t("Cài"),
+        Gate::Failed(_) => t("Thử lại"),
+        Gate::Shut => t("Mở"),
+    };
+    ui.push_id(("way", title(way)), |ui| {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(26., 30.), Sense::hover());
+            let color = if gate == Gate::Open { colors().accent } else { colors().text };
+            theme::draw_icon(ui.painter(), rect.center(), 8., symbol(way), color);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let press = ui.add_enabled_ui(ready || bare, |ui| {
+                    ui.add(theme::solid_button(button)).clicked()
+                });
+                if press.inner {
+                    match gate {
+                        Gate::Opening | Gate::Open => hub().close_way(way),
+                        _ if bare => tunnel::install(),
+                        _ => {
+                            // Widget hiện luôn thẻ có mã QR của đường này.
+                            hub().open_way(way);
+                            hub().choose_way(way);
+                        }
+                    }
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    ui.label(RichText::new(title(way)).color(colors().text));
+                    if !state.is_empty() {
+                        let state = RichText::new(state).size(12.).color(colors().muted);
+                        ui.add(Label::new(state).truncate());
+                    }
+                });
+            });
+        });
+    });
+}
+
 /// Những thứ hay chặn máy khác vào, theo thứ tự nên thử.
 fn help(ui: &mut Ui, view: &View) {
     heading(ui, t("Không vào được?"));
@@ -321,7 +412,7 @@ fn help(ui: &mut Ui, view: &View) {
         ui.add_space(8.);
         step(ui, 3, t("Quét mã mới"), false);
         body(ui, |ui| {
-            muted(ui, t("Mỗi mã QR chỉ dùng được một lần, trong ba phút."));
+            muted(ui, t("Mỗi mã QR chỉ dùng được một lần, trong ba phút. Mã qua Internet dùng được mười phút."));
         });
     });
 }
