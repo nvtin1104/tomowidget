@@ -24,33 +24,44 @@ pub enum Wall {
     Blocked,
 }
 
+/// Hai việc cần cho qua: máy khác vào cổng, và nghe lời chào của máy tính khác.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Walls {
+    pub enter: Wall,
+    pub hear: Wall,
+}
+
 #[derive(Default)]
 struct Seen {
-    wall: Wall,
+    walls: Walls,
     at: Option<Instant>,
     reading: bool,
 }
 
-static SEEN: Mutex<Seen> = Mutex::new(Seen { wall: Wall::Unknown, at: None, reading: false });
+static SEEN: Mutex<Seen> = Mutex::new(Seen {
+    walls: Walls { enter: Wall::Unknown, hear: Wall::Unknown },
+    at: None,
+    reading: false,
+});
 
 /// Trạng thái mới nhất. Đọc lại ở luồng riêng vì danh sách luật dài hàng trăm dòng.
-pub fn look(ctx: &Context) -> Wall {
+pub fn look(ctx: &Context) -> Walls {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if !cfg!(test) && !seen.reading && seen.at.is_none_or(|at| at.elapsed() > AGAIN) {
         seen.reading = true;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let wall = system::read();
+            let walls = system::read();
             let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-            let changed = seen.wall != wall;
-            *seen = Seen { wall, at: Some(Instant::now()), reading: false };
+            let changed = seen.walls != walls;
+            *seen = Seen { walls, at: Some(Instant::now()), reading: false };
             drop(seen);
             if changed {
                 ctx.request_repaint();
             }
         });
     }
-    seen.wall
+    seen.walls
 }
 
 #[cfg(windows)]
@@ -59,19 +70,19 @@ pub use system::{allow, ask};
 #[cfg(not(windows))]
 mod system {
     /// Mỗi bản Linux dùng một tường lửa khác nhau, và đọc luật cần quyền quản trị.
-    pub fn read() -> super::Wall {
-        super::Wall::Unknown
+    pub fn read() -> super::Walls {
+        super::Walls::default()
     }
 }
 
 #[cfg(windows)]
 mod system {
-    use super::{ALLOW_ARG, Wall};
+    use super::{ALLOW_ARG, Wall, Walls};
     use std::path::Path;
     use windows::Win32::NetworkManagement::WindowsFirewall::{
         INetFwPolicy2, INetFwRule, NET_FW_ACTION_ALLOW, NET_FW_IP_PROTOCOL_ANY,
-        NET_FW_IP_PROTOCOL_TCP, NET_FW_PROFILE_TYPE2, NET_FW_PROFILE2_ALL, NET_FW_RULE_DIR_IN,
-        NetFwPolicy2, NetFwRule,
+        NET_FW_IP_PROTOCOL_TCP, NET_FW_IP_PROTOCOL_UDP, NET_FW_PROFILE_TYPE2, NET_FW_PROFILE2_ALL,
+        NET_FW_RULE_DIR_IN, NetFwPolicy2, NetFwRule,
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -87,11 +98,18 @@ mod system {
     /// Miền, riêng tư, công cộng.
     const PROFILES: [i32; 3] = [1, 2, 4];
 
-    /// Một luật đang có hiệu lực cho kết nối TCP tới app này.
+    /// Một luật đang có hiệu lực cho việc vào app này.
     #[derive(Clone, Copy)]
     pub(super) struct Rule {
         pub allow: bool,
         pub profiles: i32,
+        pub protocol: i32,
+    }
+
+    impl Rule {
+        fn covers(&self, protocol: i32) -> bool {
+            [protocol, NET_FW_IP_PROTOCOL_ANY.0].contains(&self.protocol)
+        }
     }
 
     /// `walls` là các loại mạng đang dùng mà tường lửa đang bật, dạng cờ bit.
@@ -131,7 +149,7 @@ mod system {
         String::from_utf16_lossy(from)
     }
 
-    /// Các luật đang bật cho kết nối TCP tới chương trình `exe`.
+    /// Các luật đang bật cho việc vào chương trình `exe`, bằng TCP hoặc UDP.
     fn rules(policy: &INetFwPolicy2, exe: &Path) -> Result<Vec<INetFwRule>> {
         let exe = exe.to_string_lossy().to_lowercase();
         // SAFETY: mỗi phần tử lấy ra được VARIANT tự giải phóng.
@@ -145,11 +163,11 @@ mod system {
                     return Ok(out);
                 }
                 let rule: INetFwRule = IDispatch::try_from(&one[0])?.cast()?;
-                let tcp = [NET_FW_IP_PROTOCOL_TCP.0, NET_FW_IP_PROTOCOL_ANY.0];
+                let ours = [NET_FW_IP_PROTOCOL_TCP, NET_FW_IP_PROTOCOL_UDP, NET_FW_IP_PROTOCOL_ANY];
                 if rule.ApplicationName().is_ok_and(|a| text(&a).to_lowercase() == exe)
                     && rule.Direction()? == NET_FW_RULE_DIR_IN
                     && rule.Enabled()?.as_bool()
-                    && tcp.contains(&rule.Protocol()?)
+                    && ours.map(|kind| kind.0).contains(&rule.Protocol()?)
                 {
                     out.push(rule);
                 }
@@ -157,7 +175,7 @@ mod system {
         }
     }
 
-    pub fn read() -> Wall {
+    pub fn read() -> Walls {
         with_com(|| {
             let policy = policy()?;
             let exe = std::env::current_exe()?;
@@ -175,10 +193,19 @@ mod system {
                     .iter()
                     .map(|rule| {
                         let allow = rule.Action()? == NET_FW_ACTION_ALLOW;
-                        Ok(Rule { allow, profiles: rule.Profiles()? })
+                        Ok(Rule { allow, profiles: rule.Profiles()?, protocol: rule.Protocol()? })
                     })
                     .collect();
-                Ok(judge(&list?, walls))
+                let list = list?;
+                let judge = |protocol: i32| {
+                    let rules: Vec<_> =
+                        list.iter().filter(|r| r.covers(protocol)).copied().collect();
+                    judge(&rules, walls)
+                };
+                Ok(Walls {
+                    enter: judge(NET_FW_IP_PROTOCOL_TCP.0),
+                    hear: judge(NET_FW_IP_PROTOCOL_UDP.0),
+                })
             }
         })
         .inspect_err(|e| eprintln!("không đọc được tường lửa: {e}"))
@@ -213,7 +240,8 @@ mod system {
                 rule.SetName(&BSTR::from(NAME))?;
                 rule.SetDescription(&BSTR::from("File sharing on the local network"))?;
                 rule.SetApplicationName(&BSTR::from(exe.to_string_lossy().as_ref()))?;
-                rule.SetProtocol(NET_FW_IP_PROTOCOL_TCP.0)?;
+                // TCP để chuyển file, UDP để các máy tính tìm thấy nhau.
+                rule.SetProtocol(NET_FW_IP_PROTOCOL_ANY.0)?;
                 rule.SetRemoteAddresses(&BSTR::from("LocalSubnet"))?;
                 rule.SetDirection(NET_FW_RULE_DIR_IN)?;
                 rule.SetProfiles(NET_FW_PROFILE2_ALL.0)?;
@@ -230,7 +258,11 @@ mod system {
 
         #[test]
         fn a_blocking_rule_wins_and_every_network_counts() {
-            let rule = |allow, profiles| Rule { allow, profiles };
+            let tcp = NET_FW_IP_PROTOCOL_TCP.0;
+            let rule = |allow, profiles| Rule { allow, profiles, protocol: tcp };
+            assert!(rule(true, 1).covers(tcp) && !rule(true, 1).covers(NET_FW_IP_PROTOCOL_UDP.0));
+            let any = Rule { protocol: NET_FW_IP_PROTOCOL_ANY.0, ..rule(true, 1) };
+            assert!(any.covers(tcp) && any.covers(NET_FW_IP_PROTOCOL_UDP.0));
             assert_eq!(judge(&[], 4), Wall::Unset);
             assert_eq!(judge(&[rule(true, 4)], 4), Wall::Open);
             // Luật chỉ cho mạng riêng tư thì mạng công cộng vẫn chưa thông.
@@ -244,7 +276,7 @@ mod system {
 
         #[test]
         fn reading_needs_no_special_rights() {
-            assert_ne!(read(), Wall::Unknown);
+            assert!(read().enter != Wall::Unknown && read().hear != Wall::Unknown);
         }
     }
 }

@@ -8,9 +8,10 @@ use crate::platform;
 use crate::theme::{self, Icon, colors};
 use crate::widget::Values;
 use crate::widget::share::firewall::{self, Wall};
-use crate::widget::share::hub::{Door, Kind, View, hub};
+use crate::widget::share::hub::{Door, PORT, Peer, View, hub};
+use crate::widget::share::orbit::{face, spaced};
 use crate::widget::share::settings;
-use eframe::egui::{Align, Align2, Label, Layout, RichText, Sense, Ui, vec2};
+use eframe::egui::{self, Align, Align2, Id, Label, Layout, RichText, Sense, TextEdit, Ui, vec2};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -38,12 +39,15 @@ pub fn page(shared: &Shared, ui: &mut Ui, values: &Values) {
     });
     if on {
         // Đã có máy vào được thì phần chỉ dẫn không còn cần đứng trước.
-        if view.reached {
+        asking(ui, &view);
+        if view.reached || !view.near.is_empty() {
             devices(ui, &view);
+            nearby(shared, ui, values, &view);
             help(ui, &view);
         } else {
             help(ui, &view);
             devices(ui, &view);
+            nearby(shared, ui, values, &view);
         }
     }
     // Trạng thái đổi ở luồng nền.
@@ -138,31 +142,159 @@ fn devices(ui: &mut Ui, view: &View) {
             if i > 0 {
                 ui.separator();
             }
-            ui.push_id(peer.id, |ui| {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(26., 30.), Sense::hover());
-                    let icon = match peer.kind {
-                        Kind::Phone => Icon::Phone,
-                        Kind::Tablet => Icon::Tablet,
-                        Kind::Computer => Icon::Computer,
-                    };
-                    theme::draw_icon(ui.painter(), rect.center(), 8., icon, colors().text);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(theme::solid_button(t("Ngắt kết nối"))).clicked() {
-                            hub().disconnect(peer.id);
-                        }
-                        let state =
-                            if peer.online { t("Đang kết nối") } else { t("Đang vắng") };
-                        ui.label(RichText::new(state).size(12.).color(colors().muted));
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let name = RichText::new(&peer.name).color(colors().text);
-                            ui.add(Label::new(name).truncate());
-                        });
-                    });
-                });
-            });
+            let state = if peer.online { t("Đang kết nối") } else { t("Đang vắng") };
+            if row(ui, peer, state, t("Ngắt kết nối")) {
+                hub().disconnect(peer.id);
+            }
         }
     });
+}
+
+/// Một máy và nút của nó. Trả về `true` khi nút được bấm.
+fn row(ui: &mut Ui, peer: &Peer, state: &str, button: &str) -> bool {
+    let mut pressed = false;
+    ui.push_id(peer.id, |ui| {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(26., 30.), Sense::hover());
+            theme::draw_icon(ui.painter(), rect.center(), 8., face(peer.kind), colors().text);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                pressed = ui.add(theme::solid_button(button)).clicked();
+                ui.label(RichText::new(state).size(12.).color(colors().muted));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let name = RichText::new(&peer.name).color(colors().text);
+                    ui.add(Label::new(name).truncate());
+                });
+            });
+        });
+    });
+    pressed
+}
+
+/// Số cần so khi làm quen với một máy tính. Widget cũng hỏi câu này, nhưng nó có thể đang bị cửa sổ
+/// này che mất.
+fn asking(ui: &mut Ui, view: &View) {
+    let guest = view.guests.iter().find(|g| g.code.is_some());
+    let (title, about, code, buttons) = match (guest, &view.meet) {
+        (Some(guest), _) => (
+            tf("{} muốn kết nối", &guest.name),
+            t("Chỉ cho phép khi máy kia hiện đúng số này"),
+            guest.code.as_deref(),
+            [t("Từ chối"), t("Cho phép")],
+        ),
+        (_, Some(meet)) if meet.code.is_none() => {
+            (tf("Đang gọi {}", &meet.name), "", None, [t("Hủy"), ""])
+        }
+        (_, Some(meet)) if meet.sure => {
+            (tf("Chờ {} cho phép", &meet.name), "", meet.code.as_deref(), [t("Hủy"), ""])
+        }
+        (_, Some(meet)) => (
+            tf("So số với {}", &meet.name),
+            t("Hai màn hình phải hiện cùng một số"),
+            meet.code.as_deref(),
+            [t("Khác nhau"), t("Giống nhau")],
+        ),
+        _ => return,
+    };
+    ui.add_space(14.);
+    theme::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(RichText::new(title).font(theme::semibold(13.)).color(colors().text));
+        if !about.is_empty() {
+            muted(ui, about);
+        }
+        if let Some(code) = code {
+            let text = RichText::new(spaced(code)).font(theme::semibold(28.));
+            ui.label(text.color(colors().accent));
+        }
+        ui.horizontal(|ui| {
+            let yes =
+                !buttons[1].is_empty() && theme::primary(ui, buttons[1], colors().accent).clicked();
+            let no = ui.add(theme::solid_button(buttons[0])).clicked();
+            if yes || no {
+                match guest {
+                    Some(guest) => hub().answer(guest.id, yes),
+                    None => hub().confirm(yes),
+                }
+            }
+        });
+    });
+}
+
+/// Các máy tính khác cài TomoWidget, và cách gọi thẳng khi mạng không cho chúng thấy nhau.
+fn nearby(shared: &Shared, ui: &mut Ui, values: &Values, view: &View) {
+    heading(ui, t("Máy tính khác"));
+    theme::card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let mut find = values.bool(settings::FIND);
+        let hint = t("Các máy cài TomoWidget trong cùng mạng thấy tên nhau khi cùng bật chia sẻ.");
+        if switch_row(ui, t("Tìm máy tính khác trong mạng"), hint, &mut find) {
+            shared.set_shared(ui.ctx(), ID, settings::FIND, find.into());
+        }
+        // Đã có một máy tính đang nối thì nghe được hay không cũng không còn quan trọng.
+        let lonely =
+            find && view.near.is_empty() && !view.peers.iter().any(|p| p.direct && p.online);
+        #[cfg(windows)]
+        let walls = firewall::look(ui.ctx());
+        #[cfg(windows)]
+        if lonely && matches!(walls.hear, Wall::Unset | Wall::Blocked) {
+            ui.add_space(4.);
+            muted(
+                ui,
+                t("Tường lửa Windows chưa cho nghe các máy khác nên có thể không thấy chúng."),
+            );
+            // Chưa mở cả hai thì phần chỉ dẫn đã có nút này.
+            if walls.enter == Wall::Open || view.reached {
+                ui.add_space(4.);
+                if theme::primary(ui, t("Cho phép"), colors().accent).clicked() {
+                    firewall::ask();
+                }
+            }
+        }
+        for near in &view.near {
+            ui.separator();
+            if row(ui, near, "", t("Liên kết")) {
+                hub().meet(near.id);
+            }
+        }
+        if lonely {
+            ui.separator();
+            muted(ui, t("Chưa thấy máy nào. Hãy bật chia sẻ trong TomoWidget ở máy kia."));
+        }
+        ui.separator();
+        address(ui, view);
+    });
+}
+
+/// Gọi tới một máy bằng địa chỉ của nó.
+fn address(ui: &mut Ui, view: &View) {
+    let id = Id::unique("share-address");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let ready = !text.trim().is_empty() && view.meet.is_none();
+            let pressed = ui
+                .add_enabled_ui(ready, |ui| ui.add(theme::solid_button(t("Liên kết"))).clicked())
+                .inner;
+            let edit = TextEdit::singleline(&mut text).hint_text("192.168.1.8").desired_width(170.);
+            let edit = ui.add(edit);
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ready && (pressed || enter) {
+                hub().meet_at(&text);
+                text.clear();
+            }
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                ui.label(RichText::new(t("Địa chỉ của máy kia")).color(colors().text));
+                if let (Door::Open(port), Some(at)) = (view.door, view.addresses.get(view.chosen)) {
+                    let own =
+                        if port == PORT { at.ip.to_string() } else { format!("{}:{port}", at.ip) };
+                    let own = RichText::new(tf("Địa chỉ máy này là {}", own));
+                    ui.add(Label::new(own.size(12.).color(colors().muted)).truncate());
+                }
+            });
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(id, text));
 }
 
 /// Những thứ hay chặn máy khác vào, theo thứ tự nên thử.
@@ -197,13 +329,14 @@ fn help(ui: &mut Ui, view: &View) {
 fn wall(ui: &mut Ui, view: &View) {
     if !cfg!(windows) {
         step(ui, 2, t("Mở cổng trong tường lửa"), false);
-        let port = if let Door::Open(port) = view.door { port } else { 47820 };
+        let port = if let Door::Open(port) = view.door { port } else { PORT };
         body(ui, |ui| {
             muted(ui, &tf("Nếu máy tính có bật tường lửa, hãy cho phép cổng TCP {}.", port));
+            muted(ui, &tf("Để các máy tính tìm thấy nhau thì cho phép thêm cổng UDP {}.", PORT));
         });
         return;
     }
-    let state = firewall::look(ui.ctx());
+    let state = firewall::look(ui.ctx()).enter;
     let open = state == Wall::Open || view.reached;
     step(ui, 2, t("Cho TomoWidget qua tường lửa Windows"), open);
     if open {
