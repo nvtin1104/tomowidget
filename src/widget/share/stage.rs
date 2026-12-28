@@ -2,7 +2,7 @@
 //!
 //! Mọi thứ đều có đích đến và tự dừng hẳn khi tới nơi, nên widget đứng yên thì không phải vẽ lại.
 
-use super::hub::{Guest, Id, Link, Meet, Peer, Step, Tile, View};
+use super::hub::{Card, Gate, Guest, Id, Link, Meet, Peer, Step, Tile, View, Way};
 use eframe::egui::{Context, ImageData, TextureHandle, TextureOptions, Vec2, vec2};
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -23,6 +23,8 @@ pub const WAVE: f32 = 0.8;
 pub const CHEER: f32 = 1.8;
 /// Đang gọi máy khác thì cứ chừng này giây sóng lại lan ra một lần.
 const RING: f32 = 1.1;
+/// Số giây thẻ liên kết lật sang nội dung khác.
+const SPIN: f32 = 0.42;
 /// Lâu không vẽ thì không nhảy bù quá chừng này.
 const LONGEST: f32 = 0.05;
 
@@ -223,6 +225,41 @@ pub struct Cue {
     pub tray: bool,
 }
 
+/// Thẻ liên kết: đường đang chọn, tình trạng của nó, và mã QR nếu đã có.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub way: Way,
+    pub gate: Gate,
+    /// Chưa cài `cloudflared`.
+    pub bare: bool,
+    /// Đã vào Wi-Fi của máy này, giờ tới bước mở trang.
+    pub second: bool,
+    pub link: Option<Arc<Link>>,
+}
+
+impl Face {
+    pub fn of(view: &View) -> Option<Self> {
+        let ways = &view.ways;
+        let link = match view.card.as_ref()? {
+            Card::Code(link) => Some(link.clone()),
+            Card::Shut => None,
+        };
+        Some(Self {
+            way: ways.now,
+            gate: ways.gate(ways.now),
+            bare: ways.now == Way::Far && ways.tool == Some(false),
+            second: ways.now == Way::Own && ways.second,
+            link,
+        })
+    }
+
+    /// Cùng một nội dung, có khi chỉ khác mã.
+    fn like(&self, new: &Self) -> bool {
+        let bones = |f: &Self| (f.way, f.gate, f.bare, f.second, f.link.is_some());
+        bones(self) == bones(new)
+    }
+}
+
 #[derive(Default)]
 pub struct Stage {
     started: bool,
@@ -231,8 +268,12 @@ pub struct Stage {
     /// Ô giữa mở ra khi có file kéo vào.
     pub open: Spring,
     pub lit: Spring,
-    /// 0 là ô giữa, 1 là mã QR.
+    /// 0 là ô giữa, 1 là thẻ liên kết.
     pub flip: Spring,
+    /// Thẻ đang lật sang nội dung khác: đi từ 1 về 0, qua nửa đường thì đổi.
+    pub spin: f32,
+    /// Giờ của hình đang chờ trên thẻ.
+    pub wait: f32,
     pub bubble: Spring,
     flow: Spring,
     /// Bao lâu nữa thì sóng gọi lại lan ra.
@@ -249,8 +290,8 @@ pub struct Stage {
     /// Ô đầu tiên đang thấy ở hàng file.
     pub first: usize,
     pub scroll: Spring,
-    /// Mã QR và lời hỏi gần nhất, còn được vẽ trong lúc lật về hay trượt xuống.
-    pub link: Option<Arc<Link>>,
+    /// Thẻ và lời hỏi gần nhất, còn được vẽ trong lúc lật về hay trượt xuống.
+    pub face: Option<Face>,
     pub ask: Option<Ask>,
 }
 
@@ -305,9 +346,22 @@ impl Stage {
     fn step(&mut self, view: &View, cue: &Cue, dt: f32) -> bool {
         let still = dt.is_infinite();
         let goal = |yes: bool| if yes { 1. } else { 0. };
-        if view.link.is_some() {
-            self.link.clone_from(&view.link);
+        let mut waiting = false;
+        if let Some(new) = Face::of(view) {
+            waiting = new.gate == Gate::Opening && !still;
+            let fits = self.face.as_ref().is_some_and(|old| old.like(&new));
+            let hidden = still || self.flip.at < 0.5;
+            if hidden {
+                self.spin = 0.;
+            } else if !fits && self.spin <= 0. {
+                self.spin = 1.;
+            }
+            self.spin = (self.spin - dt / SPIN).max(0.);
+            if fits || hidden || self.spin < 0.5 {
+                self.face = Some(new);
+            }
         }
+        self.wait = if waiting { self.wait + dt } else { 0. };
         let ask = Ask::first(view);
         let asking = ask.is_some();
         if asking {
@@ -323,7 +377,8 @@ impl Stage {
         let mut moving = self.power.pull(goal(view.on), SOFT, dt);
         moving |= self.open.pull(goal(cue.opens), BOUNCY, dt);
         moving |= self.lit.pull(goal(cue.core), QUICK, dt);
-        moving |= self.flip.pull(goal(view.link.is_some()), SOFT, dt);
+        moving |= self.flip.pull(goal(view.card.is_some()), SOFT, dt);
+        moving |= waiting || self.spin > 0.;
         moving |= self.bubble.pull(goal(asking), (15., 0.75), dt);
         moving |= self.flow.pull(goal(busy && !still), (4., 1.), dt);
         if !still {
@@ -607,19 +662,44 @@ mod tests {
     fn the_first_frame_shows_the_final_picture() {
         let now = Instant::now();
         let until = now + Duration::from_secs(180);
-        let link = Link { url: "x".into(), from: now, until, side: 0, cells: vec![] };
+        let link = Arc::new(Link { url: "x".into(), from: now, until, side: 0, cells: vec![] });
         let mut all = view(vec![peer(1), peer(2)], vec![tile(9, Step::Done, 100)]);
-        all.link = Some(Arc::new(link));
+        all.card = Some(Card::Code(link));
         let mut stage = Stage::default();
         assert!(!stage.follow(&all, &Cue::default(), FRAME));
         assert_eq!((stage.flip.at, stage.power.at), (1., 1.));
         assert!(stage.planets.iter().all(|p| p.size.at == 1. && p.far.at == 1.));
         assert!(stage.waves.is_empty() && stage.papers.is_empty());
         // Tắt chuyển động thì lần nào cũng tới thẳng nơi.
-        all.link = None;
+        all.card = None;
         all.peers.pop();
         stage.jump(&all, &Cue::default());
         assert_eq!((stage.flip.at, stage.planets.len()), (0., 1));
+    }
+
+    #[test]
+    fn the_card_turns_over_to_show_something_else() {
+        let mut all = view(vec![], vec![]);
+        (all.card, all.ways.now) = (Some(Card::Shut), Way::Far);
+        let (mut stage, quiet) = (Stage::default(), Cue::default());
+        stage.follow(&all, &quiet, FRAME);
+        assert_eq!(stage.face.as_ref().unwrap().gate, Gate::Shut);
+        // Bấm mở: mặt cũ còn đó tới khi thẻ xoay được nửa vòng.
+        all.ways.far = Gate::Opening;
+        assert!(stage.follow(&all, &quiet, FRAME));
+        assert_eq!(stage.face.as_ref().unwrap().gate, Gate::Shut);
+        assert!(stage.spin > 0.5);
+        for _ in 0..60 {
+            // Còn chờ thì hình còn động.
+            assert!(stage.follow(&all, &quiet, FRAME));
+        }
+        assert_eq!((stage.face.as_ref().unwrap().gate, stage.spin), (Gate::Opening, 0.));
+        all.ways.far = Gate::Failed(super::super::hub::Snag::Offline);
+        settle(&mut stage, &all, &quiet);
+        // Tắt chuyển động thì đổi ngay.
+        all.ways.now = Way::Own;
+        stage.jump(&all, &quiet);
+        assert_eq!((stage.face.as_ref().unwrap().way, stage.spin), (Way::Own, 0.));
     }
 
     #[test]

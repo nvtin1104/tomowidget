@@ -359,7 +359,7 @@ impl Hub {
                 _ => None,
             };
             let alone = state.devices.iter().all(|d| d.mate.is_some() && !d.online);
-            (to, alone && state.link.is_none())
+            (to, alone && state.code.is_none())
         };
         if let Some(to) = to {
             return self.send(paths, to);

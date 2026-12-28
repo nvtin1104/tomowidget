@@ -10,7 +10,7 @@ mod settings;
 mod spectrum;
 mod tape;
 mod wave;
-mod web;
+pub mod web;
 
 use super::settings_button;
 use super::{Cx, Manifest, SettingGroup, Template, Tick, Values, Widget};

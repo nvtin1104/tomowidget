@@ -421,6 +421,9 @@ pub enum Icon {
     Power,
     Inbox,
     Folder,
+    Wifi,
+    Globe,
+    Hotspot,
 }
 
 pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, color: Color32) -> Response {
@@ -605,6 +608,31 @@ pub fn draw_icon_turned(p: &Painter, c: Pos2, r: f32, icon: Icon, color: Color32
                 (0.95, 0.7),
                 (-0.95, 0.7),
             ]);
+        }
+        Icon::Wifi => {
+            p.circle_filled(at(0.0, 0.68), r * 0.17, color);
+            for rad in [0.55, 1.0, 1.45] {
+                arc(0.0, 0.72, rad, -0.75 * PI, -0.25 * PI);
+            }
+        }
+        Icon::Globe => {
+            arc(0.0, 0.0, 0.92, 0.0, 2.0 * PI);
+            line(&[(-0.92, 0.0), (0.92, 0.0)]);
+            for side in [-1.0, 1.0] {
+                let bow = |i: i32| {
+                    let a = PI * (i as f32 / 12.0 - 0.5);
+                    (side * 0.42 * a.cos(), 0.92 * a.sin())
+                };
+                line(&(0..=12).map(bow).collect::<Vec<_>>());
+            }
+        }
+        Icon::Hotspot => {
+            p.circle_filled(at(0.0, -0.12), r * 0.2, color);
+            line(&[(0.0, 0.1), (0.0, 0.95)]);
+            for rad in [0.55, 1.0] {
+                arc(0.0, -0.12, rad, -0.3 * PI, 0.3 * PI);
+                arc(0.0, -0.12, rad, 0.7 * PI, 1.3 * PI);
+            }
         }
         Icon::Trash => {
             line(&[(-0.8, -0.6), (0.8, -0.6)]);

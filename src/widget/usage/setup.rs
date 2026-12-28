@@ -104,6 +104,11 @@ pub fn run(tool: Tool, step: &Step) -> io::Result<()> {
     Ok(())
 }
 
+/// Như [`run`], cho một lệnh cài của phần khác trong app.
+pub fn launch(command: &str) -> io::Result<()> {
+    open(script(command, None))
+}
+
 #[cfg(windows)]
 fn open(script: String) -> io::Result<()> {
     use std::os::windows::process::CommandExt;

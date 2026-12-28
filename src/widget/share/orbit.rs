@@ -1,16 +1,17 @@
 //! Bố cục và cách vẽ widget chia sẻ: ô giữa, các máy trên quỹ đạo, mã QR và hàng file.
 
-use super::hub::{Door, Kind, Link, Step};
-use super::stage::{Ask, CHEER, CORE, PLANET, Planet, REACH, Slot, Spot, Stage, WAVE};
+use super::hub::{Door, Gate, Kind, Link, Snag, Step, View, Way, Ways};
+use super::stage::{Ask, CHEER, CORE, Face, PLANET, Planet, REACH, Slot, Spot, Stage, WAVE};
 use super::{amount, net};
 use crate::i18n::{t, tf};
 use crate::theme::{self, Icon};
 use crate::widget::music::motion::smooth;
 use crate::widget::{Values, truncated};
 use eframe::egui::epaint::RectShape;
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
-    TextureHandle, TextureId, Vec2, lerp, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke,
+    StrokeKind, TextureHandle, TextureId, Vec2, lerp, pos2, vec2,
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::path::Path;
@@ -66,6 +67,27 @@ impl Layout {
             }),
             card: Rect::from_center_size(at(card.x, card.y), Vec2::splat(side * s)),
         }
+    }
+
+    /// Nút chọn đường thứ `i`, xếp dọc bên trái thẻ liên kết.
+    pub fn tab(&self, i: usize) -> Rect {
+        let x = self.full.left() + 20.5 * self.s;
+        let y = self.card.center().y + (i as f32 - 1.) * 47. * self.s - 6. * self.s;
+        Rect::from_center_size(pos2(x, y), Vec2::splat(27. * self.s))
+    }
+
+    /// Thẻ khi chưa có mã QR. Không phải vuông nên ở mẫu thấp thì nó rộng hơn mã QR.
+    pub fn plain(&self) -> Rect {
+        let width = self.card.width().max(196. * self.s);
+        Rect::from_center_size(self.card.center(), vec2(width, self.card.height()))
+    }
+
+    /// Nút trên thẻ đó.
+    pub fn press(&self) -> Rect {
+        let card = self.plain();
+        let size = vec2(card.width() - 32. * self.s, 27. * self.s);
+        let y = card.bottom() - 14. * self.s - size.y / 2.;
+        Rect::from_center_size(pos2(card.center().x, y), size)
     }
 
     pub fn at(&self, p: Vec2) -> Pos2 {
@@ -165,6 +187,84 @@ impl Colors {
     }
 }
 
+/// Hình của từng đường.
+pub fn symbol(way: Way) -> Icon {
+    match way {
+        Way::Near => Icon::Wifi,
+        Way::Far => Icon::Globe,
+        Way::Own => Icon::Hotspot,
+    }
+}
+
+/// Tên ngắn dưới nút chọn đường.
+fn short(way: Way) -> &'static str {
+    match way {
+        Way::Near => "Wi-Fi",
+        Way::Far => "Internet",
+        Way::Own => t("Tự phát"),
+    }
+}
+
+/// Tên đầy đủ của một đường.
+pub fn title(way: Way) -> &'static str {
+    match way {
+        Way::Near => t("Cùng mạng Wi-Fi"),
+        Way::Far => t("Từ mạng khác, qua Internet"),
+        Way::Own => t("Máy tính tự phát Wi-Fi"),
+    }
+}
+
+/// Vì sao đường này không mở được.
+pub fn reason(way: Way, snag: Snag) -> &'static str {
+    match (snag, way) {
+        (Snag::Offline, _) => t("Máy tính không ra được Internet."),
+        (Snag::Busy, _) => t("Cloudflare chưa cho mở thêm đường hầm. Hãy thử lại sau vài phút."),
+        (Snag::Radio, _) => t("Máy tính không có Wi-Fi, hoặc Wi-Fi đang tắt."),
+        #[cfg(windows)]
+        (Snag::InUse, _) => {
+            t("Wi-Fi đang bận. Nếu đang bật Điểm phát sóng di động thì hãy tắt nó.")
+        }
+        #[cfg(not(windows))]
+        (Snag::Manager, _) => t("Máy tính cần có NetworkManager thì app mới phát Wi-Fi được."),
+        (Snag::Denied, _) => t("Hệ thống không cho app phát Wi-Fi."),
+        (Snag::Broken, Way::Own) => t("Không phát được Wi-Fi."),
+        (Snag::Broken, _) => t("Không mở được đường hầm."),
+    }
+}
+
+/// Lời trên thẻ khi chưa có mã QR, và tên nút để làm tiếp.
+pub fn explain(face: &Face) -> (&'static str, Option<&'static str>) {
+    match (face.way, face.gate) {
+        (Way::Near, _) => (
+            t("Máy tính chưa vào mạng nào. Nó có thể tự phát Wi-Fi để điện thoại vào thẳng."),
+            Some(t("Tự phát Wi-Fi")),
+        ),
+        (Way::Far, Gate::Opening) => (t("Đang mở đường hầm"), Some(t("Hủy"))),
+        (Way::Own, Gate::Opening) => (t("Đang phát Wi-Fi"), Some(t("Hủy"))),
+        (Way::Far, _) if face.bare => (
+            t(
+                "Máy ở đâu cũng vào được, nhờ công cụ miễn phí cloudflared của Cloudflare. Chỉ cần cài một lần.",
+            ),
+            Some(t("Cài cloudflared")),
+        ),
+        (way, Gate::Failed(snag)) => (reason(way, snag), Some(t("Thử lại"))),
+        (Way::Far, _) => (
+            t("Máy ở đâu cũng vào được. File sẽ đi qua máy chủ của Cloudflare."),
+            Some(t("Mở đường hầm")),
+        ),
+        (Way::Own, _) => (
+            if cfg!(windows) {
+                t("Điện thoại vào thẳng Wi-Fi của máy tính. Wi-Fi đang dùng có thể ngắt một lúc.")
+            } else {
+                t(
+                    "Điện thoại vào thẳng Wi-Fi của máy tính. Wi-Fi đang dùng có thể ngắt cho tới khi ngừng phát.",
+                )
+            },
+            Some(t("Phát Wi-Fi")),
+        ),
+    }
+}
+
 /// Dòng chữ dưới quỹ đạo.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
@@ -181,7 +281,11 @@ pub struct Hover {
     /// Ô file, theo mã.
     pub slot: Option<u64>,
     pub line: bool,
-    pub help: bool,
+    /// Đường để liên kết, và việc ở chân thẻ, theo thứ tự.
+    pub tab: Option<usize>,
+    pub foot: Option<usize>,
+    /// Nút trên thẻ.
+    pub press: bool,
     pub yes: bool,
     pub no: bool,
     /// Nút dưới con trỏ làm gì. Hiện ở dòng chữ, vì ô chú thích nổi sẽ che mất widget.
@@ -390,12 +494,19 @@ impl<'a> Pen<'a> {
         let grown = smooth(flip);
         let at = self.l.center.lerp(self.l.card.center(), grown);
         // Quay quanh trục đứng: bề ngang hẹp dần rồi mở ra ở mặt sau.
-        let squash = (PI * flip).cos().abs();
+        let squash = (PI * flip).cos().abs() * (PI * stage.spin).cos().abs();
         let r = CORE * (1. + 0.17 * open + 0.03 * lit) * s;
         let half = lerp(r..=self.l.card.height() / 2., grown);
         if flip >= 0.5 {
-            if let Some(link) = &stage.link {
-                self.qr(link, Rect::from_center_size(at, vec2(squash, 1.) * half * 2.), squash);
+            let card = Rect::from_center_size(at, vec2(squash, 1.) * half * 2.);
+            match &stage.face {
+                Some(Face { link: Some(link), .. }) => self.qr(link, card, squash),
+                Some(face) => {
+                    let wide = self.l.plain().width() / self.l.card.width();
+                    let card = Rect::from_center_size(at, card.size() * vec2(wide, 1.));
+                    self.plain_face(stage, face, card, squash);
+                }
+                None => {}
             }
             return;
         }
@@ -508,9 +619,93 @@ impl<'a> Pen<'a> {
         p.add(Shape::line(rim(around, 16. * s, left), line(self.c.accent)));
     }
 
-    /// Địa chỉ, lời nhắc và chỗ xem cách xử lý dưới mã QR. Trả về chỗ của: mũi tên trái, mũi tên
-    /// phải (khi có nhiều địa chỉ) và lời "Không vào được?".
-    pub fn qr_words(&self, stage: &Stage, address: &str, many: bool, hover: Hover) -> [Rect; 3] {
+    /// Thẻ khi chưa có mã QR: một hình cho thấy đường này đi thế nào, và một câu giải thích.
+    fn plain_face(&self, stage: &Stage, face: &Face, card: Rect, squash: f32) {
+        let (c, s) = (self.c, self.s);
+        self.p.rect(card, 12. * s, c.face, theme::hairline(), StrokeKind::Inside);
+        // Chữ không ép theo được nên mờ đi trong lúc thẻ quay.
+        let p = &self.faded((squash - 0.7) / 0.3);
+        let (words, button) = explain(face);
+        let busy = face.gate == Gate::Opening;
+        let failed = matches!(face.gate, Gate::Failed(_));
+        let bottom = if button.is_some() { self.l.press().top() } else { card.bottom() };
+        let look = (theme::body(11. * s), c.ink);
+        let room = self.l.plain().width() - 24. * s;
+        let mut job = LayoutJob::simple(words.to_owned(), look.0, look.1, room);
+        job.halign = Align::Center;
+        let text = p.layout_job(job);
+        // Lúc chờ có sóng lan quanh hình nên chữ phải đứng xa hơn.
+        let gap = if busy { 24. } else { 10. } * s;
+        // Hình và chữ đứng giữa phần còn lại trên nút.
+        let spare = bottom - card.top() - gap - text.size().y - 12. * s;
+        let icon = (spare / 2.).clamp(8. * s, 15. * s);
+        let tall = icon * 2. + gap + text.size().y;
+        let top = card.top() + ((bottom - card.top() - tall) / 2.).max(6. * s);
+        let at = pos2(card.center().x, top + icon);
+        let color = if failed { c.dim } else { c.accent };
+        if busy {
+            // Sóng lan ra liên tục trong lúc chờ.
+            for i in 0..3 {
+                let age = (stage.wait * 0.7 + i as f32 / 3.).fract();
+                let r = icon * (0.9 + 1.5 * age);
+                let fade = theme::tint(c.accent, 0.5 * (1. - age) * age.min(0.15) / 0.15);
+                p.circle_stroke(at, r, Stroke::new(1.4 * s, fade));
+            }
+        }
+        theme::draw_icon(p, at, if busy { icon * 0.7 } else { icon }, symbol(face.way), color);
+        p.galley(pos2(card.center().x, top + icon * 2. + gap), text, c.ink);
+    }
+
+    /// Nút trên thẻ. Đang mở dở thì nó chỉ để hủy, nên không cần nổi.
+    pub fn press(&self, stage: &Stage, face: &Face, hovered: bool) {
+        let Some(name) = explain(face).1 else { return };
+        let (c, s, rect) = (self.c, self.s, self.l.press());
+        let p = &self.faded((stage.flip.at - 0.8) / 0.2 * (1. - stage.spin * 4.).max(0.));
+        let main = face.gate != Gate::Opening;
+        let lift = |color: Color32| color.lerp_to_gamma(c.ink, if hovered { 0.14 } else { 0. });
+        let fill = lift(if main { c.accent } else { c.raised });
+        let ink = if main { theme::contrast(c.accent) } else { c.ink };
+        p.rect_filled(rect, 7. * s, fill);
+        let look = (theme::semibold(11.5 * s), ink, rect.width() - 12. * s);
+        self.text(p, rect.center(), Align2::CENTER_CENTER, name, look);
+    }
+
+    /// Các đường để chọn, bên trái thẻ. Đường đang mở có một chấm sáng.
+    pub fn tabs(&self, stage: &Stage, ways: &Ways, hover: Hover) {
+        let (c, s) = (self.c, self.s);
+        let p = &self.faded(smooth(stage.flip.at * 2. - 1.));
+        for (i, way) in Way::ALL.into_iter().enumerate() {
+            let (rect, now) = (self.l.tab(i), way == ways.now);
+            let (at, r) = (rect.center(), rect.width() / 2.);
+            let lit = now || hover.tab == Some(i);
+            let fill = if now { c.face.lerp_to_gamma(c.accent, 0.22) } else { c.face };
+            p.circle_filled(at, r, if lit && !now { c.raised } else { fill });
+            let edge = if now { c.accent } else { theme::tint(c.dim, 0.35) };
+            p.circle_stroke(at, r, Stroke::new(if now { 1.4 } else { 1. } * s, edge));
+            let ink = if now { c.accent } else { theme::tint(c.ink, 0.8) };
+            theme::draw_icon(p, at, r * 0.47, symbol(way), ink);
+            if way != Way::Near && ways.gate(way) == Gate::Open {
+                let dot = at + vec2(0.72, -0.72) * r;
+                p.circle_filled(dot, 4.4 * s, c.back);
+                p.circle_filled(dot, 3. * s, c.accent);
+            }
+            let color = if lit { c.ink } else { c.dim };
+            let look = (theme::body(9. * s), color, 41. * s);
+            let at = pos2(at.x, rect.bottom() + 7. * s);
+            self.text(p, at, Align2::CENTER_CENTER, short(way), look);
+        }
+    }
+
+    /// Ba dòng dưới thẻ: tên hay địa chỉ, lời nhắc, và những việc làm được. Trả về chỗ của hai mũi
+    /// tên (khi có nhiều địa chỉ) và của từng việc.
+    pub fn card_words(
+        &self,
+        stage: &Stage,
+        [address, say]: [&str; 2],
+        feet: &[&str],
+        many: bool,
+        hover: Hover,
+    ) -> ([Rect; 2], Vec<Rect>) {
         let (c, s) = (self.c, self.s);
         let p = &self.faded(smooth(stage.flip.at * 2. - 1.));
         let (x, y) = (self.l.full.center().x, self.l.card.bottom() + 15. * s);
@@ -523,27 +718,58 @@ impl<'a> Pen<'a> {
             theme::draw_icon(p, arrows[0].center(), 4. * s, Icon::Back, c.dim);
             theme::draw_icon(p, arrows[1].center(), 4. * s, Icon::Next, c.dim);
         }
-        let say = t("Quét bằng camera của điện thoại cùng Wi-Fi");
         self.text(p, pos2(x, y + 16. * s), Align2::CENTER_CENTER, say, look(11., c.dim));
-        let color = if hover.help { c.ink } else { c.accent };
-        let help = t("Không vào được?");
-        let at = pos2(x, y + 33. * s);
-        let help = self.text(p, at, Align2::CENTER_CENTER, help, look(11., color));
-        p.hline(help.x_range(), help.bottom(), Stroke::new(0.8 * s, theme::tint(color, 0.6)));
-        [arrows[0], arrows[1], help.expand2(vec2(6., 3.) * s)]
+        // Các việc đứng cạnh nhau, cả hàng nằm giữa.
+        let (font, gap) = (theme::body(11. * s), 18. * s);
+        let room = (width - gap * (feet.len().max(1) - 1) as f32) / feet.len().max(1) as f32;
+        let texts: Vec<_> = feet
+            .iter()
+            .enumerate()
+            .map(|(i, foot)| {
+                let color = if hover.foot == Some(i) { c.ink } else { c.accent };
+                (truncated(p, (*foot).to_owned(), font.clone(), color, room), color)
+            })
+            .collect();
+        let whole: f32 = texts.iter().map(|(text, _)| text.size().x + gap).sum::<f32>() - gap;
+        let mut left = x - whole / 2.;
+        let mut spots = Vec::new();
+        for (text, color) in texts {
+            let rect = Align2::LEFT_CENTER.anchor_size(pos2(left, y + 33. * s), text.size());
+            left = rect.right() + gap;
+            p.galley(rect.min, text, color);
+            let under = Stroke::new(0.8 * s, theme::tint(color, 0.6));
+            p.hline(rect.x_range(), rect.bottom(), under);
+            spots.push(rect.expand2(vec2(6., 3.) * s));
+        }
+        (arrows, spots)
     }
 
     // ------------------------------------------------------------ chữ
 
-    /// Tên máy này; `right` là chỗ các nút bắt đầu.
-    pub fn head(&self, door: Door, right: f32) {
-        let Some(head) = self.l.head else { return };
+    /// Tên máy này, và dấu cho biết nó đang mở ra Internet hay đang phát Wi-Fi; `right` là chỗ các
+    /// nút bắt đầu.
+    pub fn head(&self, view: &View, right: f32) {
         let (c, s) = (self.c, self.s);
-        let y = head.top() + 17. * s;
-        let on = matches!(door, Door::Open(_));
-        let color = if on { c.accent } else { theme::tint(c.dim, 0.6) };
-        self.p.circle_filled(pos2(head.left() + 4. * s, y), 3.6 * s, color);
-        let at = pos2(head.left() + 14. * s, y);
+        let corner = self.l.full.left_top() + vec2(16., 17.) * s;
+        let mut at = self.l.head.map_or(corner, |head| pos2(head.left() + 4. * s, corner.y));
+        if self.l.head.is_some() {
+            let on = matches!(view.door, Door::Open(_));
+            let color = if on { c.accent } else { theme::tint(c.dim, 0.6) };
+            self.p.circle_filled(at, 3.6 * s, color);
+            at.x += 10. * s;
+        }
+        // Thẻ liên kết đang mở thì các nút trên đó đã cho biết đường nào đang mở.
+        let covered = self.l.head.is_none() && view.card.is_some();
+        for way in [Way::Far, Way::Own].into_iter().filter(|_| !covered) {
+            if view.ways.gate(way) == Gate::Open {
+                let place = pos2(at.x + 5. * s, at.y);
+                theme::draw_icon(self.p, place, 5.4 * s, symbol(way), c.accent);
+                at.x += 16. * s;
+            }
+        }
+        if self.l.head.is_none() {
+            return;
+        }
         let look = (theme::semibold(12. * s), c.ink, right - at.x - 6. * s);
         self.text(self.p, at, Align2::LEFT_CENTER, &net::host_name(), look);
     }

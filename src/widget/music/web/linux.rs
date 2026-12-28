@@ -6,7 +6,13 @@ pub struct Client(Agent);
 
 impl Client {
     pub fn new(limit: Duration) -> Result<Self, Error> {
+        Self::accepting(limit, "*/*")
+    }
+
+    /// Chỉ nhận câu trả lời thuộc loại `kind`.
+    pub fn accepting(limit: Duration, kind: &str) -> Result<Self, Error> {
         let config = Agent::config_builder()
+            .accept(kind)
             .https_only(true)
             .http_status_as_error(false)
             .timeout_global(Some(limit))

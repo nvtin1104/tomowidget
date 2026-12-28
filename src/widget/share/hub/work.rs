@@ -5,6 +5,7 @@ use super::super::server::Server;
 use super::super::{api, files, find, net};
 use super::incoming::{Arrival, Thumb};
 use super::peers::Known;
+use super::ways::Roads;
 use super::{ASK_TIME, AWAY, Door, Hub, NOTE_TIME, State, Step};
 use crate::config;
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,7 @@ impl Hub {
         let mut saved = self.memory();
         let mut server: Option<Server> = None;
         let mut finder: Option<find::Finder> = None;
+        let mut roads = Roads::default();
         let mut swept = PathBuf::new();
         let mut looked: Option<Instant> = None;
         let mut before = false;
@@ -96,6 +98,7 @@ impl Hub {
             if server.is_some() {
                 self.dial();
             }
+            roads.follow(&self, server.as_ref().map(|s| s.at.port()));
             if slow {
                 looked = Some(Instant::now());
                 if swept != folder {
@@ -147,6 +150,7 @@ impl Hub {
     fn shut(&self) {
         self.change(|state| {
             state.door = Door::Closed;
+            state.shut_ways();
             state.code = None;
             state.knocks.clear();
             state.hang_up_all();
@@ -292,7 +296,9 @@ impl State {
     fn expire(&mut self) -> bool {
         let mut changed = self.drop_stale();
         if self.code.as_ref().is_some_and(|code| Instant::now() >= code.until) {
-            self.code = None;
+            // Chưa có mã QR để quét thì thẻ còn mở, vì người dùng đang cài hay đang chờ.
+            let shown = self.link.is_some();
+            self.code = (!shown).then(|| super::Code::new(self.ways.now));
             self.draw_link();
             changed = true;
         }

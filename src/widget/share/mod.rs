@@ -8,6 +8,7 @@ mod dial;
 mod files;
 mod find;
 pub mod firewall;
+mod hotspot;
 pub mod hub;
 mod key;
 mod net;
@@ -17,6 +18,7 @@ mod peer;
 mod server;
 pub mod settings;
 mod stage;
+pub mod tunnel;
 mod zip;
 
 use super::{Action, Cx, Manifest, SettingGroup, Template, Tick, Values, Widget, settings_button};
@@ -24,10 +26,10 @@ use crate::i18n::{self, Lang, t, tf};
 use crate::platform;
 use crate::theme::{self, Icon};
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
-use hub::{Door, Id, Kind, Peer, Step, Tile, Trouble, View, Wish, hub};
+use hub::{Door, Gate, Id, Kind, Peer, Step, Tile, Trouble, View, Way, Wish, hub};
 use orbit::{Hover, Layout, Line, Pen};
 use serde_json::Value;
-use stage::{Ask, Cue, Event, Spot, Stage};
+use stage::{Ask, Cue, Event, Face, Spot, Stage};
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -40,6 +42,7 @@ const FRAME: Duration = Duration::from_millis(16);
 const GATHER: Duration = Duration::from_millis(120);
 /// Lời báo vừa gửi hay nhận xong hiện trong chừng này.
 const NEWS: Duration = Duration::from_secs(8);
+const COPIED: Duration = Duration::from_secs(2);
 
 /// Người dùng đang kéo file ở hàng dưới đi.
 static LIFTED: AtomicBool = AtomicBool::new(false);
@@ -60,6 +63,8 @@ struct Play {
     /// Máy và phần đang ở dưới con trỏ, tính từ lần vẽ trước.
     aim: Option<Id>,
     hover: Hover,
+    /// Lúc vừa chép liên kết.
+    copied: Option<Instant>,
 }
 
 /// File vừa thả vào.
@@ -162,8 +167,10 @@ fn wish(v: &Values) -> Wish {
 fn outline(view: &View) -> u64 {
     let mut h = DefaultHasher::new();
     (view.on, view.door, view.waiting, view.note, view.reached).hash(&mut h);
-    (view.addresses.len(), view.chosen).hash(&mut h);
-    view.link.as_ref().map(|link| &link.url).hash(&mut h);
+    (view.addresses.len(), view.chosen, view.card.is_some()).hash(&mut h);
+    view.link().map(|link| &link.url).hash(&mut h);
+    let ways = &view.ways;
+    (ways.now, ways.far, ways.own, ways.tool, ways.second).hash(&mut h);
     for peer in &view.peers {
         (peer.id, &peer.name, peer.online).hash(&mut h);
         (peer.sending.is_some(), peer.running, peer.asked, peer.sent).hash(&mut h);
@@ -247,8 +254,8 @@ impl Play {
         let mut hover = Hover::default();
         if live {
             self.header(ui, cx, l, view, (&pen, inside), &mut hover);
-            if view.link.is_some() {
-                self.code(ui, cx, l, view, &pen, &mut hover);
+            if view.card.is_some() {
+                self.card(ui, cx, l, view, &pen, &mut hover);
             } else {
                 self.core(ui, cx, l, view, &pen, &mut hover);
                 self.planets(ui, l, view, (&pen, carrying), &mut hover);
@@ -267,7 +274,7 @@ impl Play {
                 answers(ui, l, &ask, &mut hover);
             }
         } else {
-            pen.head(view.door, l.button(0).left());
+            pen.head(view, l.button(0).left());
         }
         if self.hover != hover {
             self.hover = hover;
@@ -280,7 +287,7 @@ impl Play {
             ui.ctx().request_repaint_after(FRAME);
         } else if live && busy {
             ui.ctx().request_repaint_after(Duration::from_millis(200));
-        } else if live && view.link.is_some() {
+        } else if live && view.link().is_some() {
             // Vòng đếm ngược quanh mã QR.
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         } else if let Some((_, at)) = &self.news {
@@ -426,10 +433,10 @@ impl Play {
         let shown = inside || l.head.is_some();
         let count = match (shown, inside) {
             (false, _) => 0,
-            (true, true) if view.link.is_none() => 3 + usize::from(view.on),
+            (true, true) if view.card.is_none() => 3 + usize::from(view.on),
             _ => 1 + usize::from(view.on),
         };
-        pen.head(view.door, l.button(count.max(1) - 1).left());
+        pen.head(view, l.button(count.max(1) - 1).left());
         if !shown {
             return;
         }
@@ -445,7 +452,7 @@ impl Play {
             r.clicked()
         };
         if view.on {
-            let open = view.link.is_some();
+            let open = view.card.is_some();
             let name = if open { t("Cất mã QR") } else { t("Hiện mã QR") };
             let color = if open { theme::colors().text } else { muted };
             if button(Icon::Qr, name, color) {
@@ -453,7 +460,7 @@ impl Play {
             }
         }
         // Hiện mã QR thì hai nút này sẽ đè lên mã ở mẫu không có hàng tên máy.
-        if inside && view.link.is_none() {
+        if inside && view.card.is_none() {
             let name = if view.on { t("Tắt chia sẻ") } else { t("Bật chia sẻ") };
             if button(Icon::Power, name, muted) {
                 switch(cx, !view.on);
@@ -496,9 +503,9 @@ impl Play {
         }
     }
 
-    /// Mã QR và những chữ dưới nó.
-    fn code(
-        &self,
+    /// Thẻ liên kết: các đường để chọn, mã QR hoặc lời giải thích, và những chữ dưới nó.
+    fn card(
+        &mut self,
         ui: &Ui,
         cx: &mut Cx<'_>,
         l: &Layout,
@@ -506,31 +513,81 @@ impl Play {
         pen: &Pen<'_>,
         hover: &mut Hover,
     ) {
-        let Door::Open(port) = view.door else { return };
-        let Some(address) = view.addresses.get(view.chosen) else { return };
-        let many = view.addresses.len() > 1;
-        let text = match many {
-            true => format!("{} · {}:{port}", address.name, address.ip),
-            false => format!("{}:{port}", address.ip),
-        };
-        let [back, next, help] = pen.qr_words(&self.stage, &text, many, self.hover);
+        let (Door::Open(port), Some(face)) = (view.door, Face::of(view)) else { return };
+        let many = face.way == Way::Near && view.addresses.len() > 1;
+        let [first, second] = words(view, &face, port);
+        let second = self.hover.hint.filter(|hint| *hint != first).unwrap_or(&second);
+        let copied = self.copied.is_some_and(|at| at.elapsed() < COPIED);
+        let feet = feet(&face);
+        let names: Vec<_> = feet.iter().map(|foot| foot.name(copied)).collect();
+        pen.tabs(&self.stage, &view.ways, self.hover);
+        let (arrows, spots) =
+            pen.card_words(&self.stage, [&first, second], &names, many, self.hover);
+        if face.link.is_none() {
+            pen.press(&self.stage, &face, self.hover.press);
+        }
+        if face.bare {
+            hub().look_for_tool();
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
         if self.stage.flip.at < 0.5 {
             return;
         }
-        if press_area(ui, "card", l.card, t("Cất mã QR")).clicked() {
+        for (i, way) in Way::ALL.into_iter().enumerate() {
+            let r = hinted(ui, ("tab", i), l.tab(i).expand(4. * l.s), orbit::title(way), hover);
+            if r.hovered() {
+                hover.tab = Some(i);
+            }
+            if r.clicked() && way != face.way {
+                self.copied = None;
+                hub().choose_way(way);
+            }
+        }
+        // Đang lật dở thì chưa bấm được những gì theo mặt thẻ, kẻo trúng nút của mặt vừa đi khuất.
+        if self.stage.spin > 0. {
+            return;
+        }
+        if let Some(name) = orbit::explain(&face).1.filter(|_| face.link.is_none()) {
+            let r = press_area(ui, "press", l.press(), name);
+            hover.press = r.hovered();
+            if r.clicked() {
+                match (face.way, face.gate) {
+                    (Way::Near, _) => hub().choose_way(Way::Own),
+                    (way, Gate::Opening) => hub().close_way(way),
+                    _ if face.bare => tunnel::install(),
+                    (way, _) => hub().open_way(way),
+                }
+            }
+        } else if press_area(ui, "card", l.card, t("Cất mã QR")).clicked() {
             hub().uninvite();
         }
         if many {
-            for (key, rect) in [("back", back), ("next", next)] {
+            for (key, rect) in ["back", "next"].into_iter().zip(arrows) {
                 if press_area(ui, key, rect, t("Dùng địa chỉ khác")).clicked() {
                     hub().next_address();
                 }
             }
         }
-        let r = press_area(ui, "help", help, t("Không vào được?"));
-        hover.help = r.hovered();
-        if r.clicked() {
-            cx.actions.push(Action::OpenSettings);
+        for (i, (foot, rect)) in feet.into_iter().zip(spots).enumerate() {
+            let r = press_area(ui, ("foot", i), rect, names[i]);
+            if r.hovered() {
+                hover.foot = Some(i);
+            }
+            if r.clicked() {
+                match foot {
+                    Foot::Help => cx.actions.push(Action::OpenSettings),
+                    Foot::Terms => platform::open_url(tunnel::TERMS),
+                    Foot::Copy => {
+                        if let Some(link) = &face.link {
+                            ui.ctx().copy_text(link.url.clone());
+                            self.copied = Some(Instant::now());
+                            ui.ctx().request_repaint_after(COPIED + FRAME);
+                        }
+                    }
+                    Foot::Step(second) => hub().second_step(second),
+                    Foot::Close(way) => hub().close_way(way),
+                }
+            }
         }
     }
 
@@ -679,6 +736,74 @@ fn landed() {
 /// Dấu bỏ của một máy ở `at` trên quỹ đạo.
 fn cross_of(l: &Layout, at: Vec2) -> Rect {
     l.cross(l.at(at), stage::PLANET * l.s)
+}
+
+/// Việc làm được ở chân thẻ liên kết.
+#[derive(Clone, Copy, PartialEq)]
+enum Foot {
+    Help,
+    Terms,
+    Copy,
+    /// Sang mã để mở trang, hoặc về mã để vào Wi-Fi.
+    Step(bool),
+    Close(Way),
+}
+
+impl Foot {
+    fn name(self, copied: bool) -> &'static str {
+        match self {
+            Self::Help => t("Không vào được?"),
+            Self::Terms => t("Điều khoản của Cloudflare"),
+            Self::Copy if copied => t("Đã chép"),
+            Self::Copy => t("Chép liên kết"),
+            Self::Step(true) => t("Đã vào Wi-Fi"),
+            Self::Step(false) => t("Mã vào Wi-Fi"),
+            Self::Close(Way::Own) => t("Ngừng phát"),
+            Self::Close(_) => t("Đóng đường hầm"),
+        }
+    }
+}
+
+fn feet(face: &Face) -> Vec<Foot> {
+    match (face.way, face.link.is_some()) {
+        (Way::Near, _) => vec![Foot::Help],
+        (Way::Far, true) => vec![Foot::Copy, Foot::Close(Way::Far)],
+        (Way::Far, false) => vec![Foot::Terms],
+        (Way::Own, true) => vec![Foot::Step(!face.second), Foot::Close(Way::Own)],
+        (Way::Own, false) => vec![],
+    }
+}
+
+/// Hai dòng dưới thẻ liên kết.
+fn words(view: &View, face: &Face, port: u16) -> [String; 2] {
+    let ways = &view.ways;
+    if face.link.is_none() {
+        let slow = face.way == Way::Far && face.gate == Gate::Opening;
+        let note = if slow { t("Có lúc phải đợi gần một phút") } else { "" };
+        return [orbit::title(face.way).into(), note.into()];
+    }
+    match (face.way, view.addresses.get(view.chosen)) {
+        (Way::Near, at) => {
+            let text = match at {
+                Some(at) if view.addresses.len() > 1 => format!("{} · {}:{port}", at.name, at.ip),
+                Some(at) => format!("{}:{port}", at.ip),
+                None => String::new(),
+            };
+            [text, t("Quét bằng camera của điện thoại cùng Wi-Fi").into()]
+        }
+        (Way::Far, _) => [
+            ways.host.clone().unwrap_or_default(),
+            t("Quét bằng điện thoại ở bất cứ đâu, hoặc gửi liên kết").into(),
+        ],
+        (Way::Own, _) if face.second => {
+            let at = ways.own_address().map(|ip| format!("{ip}:{port}"));
+            [at.unwrap_or_default(), t("Bước 2: quét tiếp để mở trang gửi file").into()]
+        }
+        (Way::Own, _) => {
+            let air = ways.air.as_ref().map(|air| format!("{} · {}", air.name, air.password));
+            [air.unwrap_or_default(), t("Bước 1: quét để vào Wi-Fi của máy tính").into()]
+        }
+    }
 }
 
 /// Bật thì hiện luôn mã QR, vì chưa có máy nào thì đó là việc kế tiếp.
@@ -837,7 +962,7 @@ fn still(ui: &Ui, l: &Layout, v: &Values) {
     play.stage.jump(&view, &Cue::default());
     let pen = Pen::new(&p, l, v);
     pen.orbit(&play.stage);
-    pen.head(view.door, l.button(0).left());
+    pen.head(&view, l.button(0).left());
     pen.line(&play.stage, &play.line(&view, false, false).0, Hover::default());
     pen.tray(&mut play.stage, Hover::default());
 }

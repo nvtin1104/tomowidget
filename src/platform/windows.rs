@@ -106,6 +106,11 @@ pub fn open_folder(path: &Path) {
     let _ = Command::new("explorer.exe").arg(path).spawn();
 }
 
+/// Mở một địa chỉ https có sẵn trong app bằng trình duyệt của người dùng.
+pub fn open_url(url: &'static str) {
+    let _ = Command::new("explorer.exe").arg(url).spawn();
+}
+
 /// `Presses` thấy cả những lần nhấn vào app khác.
 pub fn sees_all_presses() -> bool {
     true

@@ -15,13 +15,20 @@ pub struct Client {
 
 impl Client {
     pub fn new(limit: Duration) -> Result<Self, Error> {
+        Self::accepting(limit, "*/*")
+    }
+
+    /// Chỉ nhận câu trả lời thuộc loại `kind`.
+    pub fn accepting(limit: Duration, kind: &str) -> Result<Self, Error> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
         filter.CacheControl()?.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         filter.CacheControl()?.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
         let http = HttpClient::Create(&filter)?;
-        http.DefaultRequestHeaders()?
-            .TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from(AGENT))?;
+        let headers = http.DefaultRequestHeaders()?;
+        for (name, value) in [("User-Agent", AGENT), ("Accept", kind)] {
+            headers.TryAppendWithoutValidation(&HSTRING::from(name), &HSTRING::from(value))?;
+        }
         Ok(Self { http, limit })
     }
 

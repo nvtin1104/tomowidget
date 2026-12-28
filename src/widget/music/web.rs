@@ -1,4 +1,4 @@
-//! Tải qua HTTPS, chỉ đủ cho lời bài hát và ảnh bìa.
+//! Tải qua HTTPS, chỉ đủ cho lời bài hát, ảnh bìa và vài câu hỏi ngắn của phần chia sẻ file.
 
 #[cfg(target_os = "linux")]
 mod linux;

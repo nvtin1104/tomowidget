@@ -25,8 +25,16 @@ pub fn handler(hub: Arc<Hub>) -> Box<Handler> {
     Box::new(move |request| route(&hub, request).unwrap_or_else(Response::empty))
 }
 
+/// Yêu cầu này từ đâu tới.
+#[derive(Clone, Copy)]
+struct Source {
+    ip: IpAddr,
+    /// Qua đường hầm, tức là qua https.
+    far: bool,
+}
+
 fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
-    trusted(r)?;
+    let source = trusted(hub, r)?;
     if !r.from.ip().is_loopback() {
         hub.reach();
     }
@@ -36,7 +44,7 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
     let call = match (method.as_str(), &parts[..]) {
         ("GET", [""]) => return Ok(page::show(r.header("accept-language").unwrap_or_default())),
         ("GET", ["icon.png"]) => return Ok(page::icon()),
-        ("POST", ["api", "1", "pair"]) if r.peer.is_none() => return pair(hub, r),
+        ("POST", ["api", "1", "pair"]) if r.peer.is_none() => return pair(hub, source, r),
         ("POST", ["api", "1", "meet"]) => return meet(hub, r),
         ("POST", ["api", "1", "leave"]) if r.peer.is_some() => {
             r.peer.into_iter().for_each(|key| hub.goodbye(key));
@@ -53,6 +61,7 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
     };
     let visit = visit.ok_or(401_u16)?;
     let device = visit.device;
+    hub.passed(source.ip, source.far);
     if r.peer.is_some() && call != ["join"] && !hub.serves(device) {
         // Cuộc gọi này đã được thay bằng cuộc gọi khác.
         return Err(409);
@@ -220,24 +229,32 @@ fn number(text: &str) -> Result<Id, u16> {
 }
 
 /// Chặn trang web khác mượn trình duyệt của người dùng để vào đây.
-fn trusted(r: &Request<'_>) -> Result<(), u16> {
-    // Mã QR chỉ dùng địa chỉ số. Tên miền lạ mà trỏ về máy này là trò đổi DNS.
+fn trusted(hub: &Hub, r: &Request<'_>) -> Result<Source, u16> {
+    // Mã QR chỉ dùng địa chỉ số, hoặc tên miền của đường hầm đang mở. Tên miền lạ mà trỏ về máy này
+    // là trò đổi DNS.
     let host = r.header("host").unwrap_or_default();
-    let own = host.parse::<SocketAddr>().is_ok()
+    let from = r.from.ip();
+    let far = from.is_loopback() && r.peer.is_none() && hub.is_tunnel(host);
+    let own = far
+        || host.parse::<SocketAddr>().is_ok()
         || host.parse::<IpAddr>().is_ok()
         || host.split(':').next() == Some("localhost");
     if !own {
         return Err(403);
     }
+    // Cloudflare tự ghi header này, máy ở xa không giả được.
+    let ip = r.header("cf-connecting-ip").filter(|_| far).and_then(|ip| ip.trim().parse().ok());
+    let source = Source { ip: ip.unwrap_or(from), far };
     if matches!(r.method.as_str(), "GET" | "HEAD") {
-        return Ok(());
+        return Ok(source);
     }
     // Trình duyệt không cho trang khác nguồn tự thêm header riêng.
-    let same = r.header("origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
-    if same && r.header("x-tomo").is_some() { Ok(()) } else { Err(403) }
+    let scheme = if far { "https://" } else { "http://" };
+    let same = r.header("origin").is_none_or(|o| o.strip_prefix(scheme) == Some(host));
+    if same && r.header("x-tomo").is_some() { Ok(source) } else { Err(403) }
 }
 
-fn pair(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
+fn pair(hub: &Arc<Hub>, source: Source, r: &mut Request<'_>) -> Result<Response, u16> {
     #[derive(Deserialize)]
     struct Pairing {
         #[serde(default)]
@@ -253,15 +270,17 @@ fn pair(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
         Some(secret) => hub.wait_for_answer(&secret, &r.line, PATIENCE),
         None => {
             let known = r.cookie(COOKIE);
-            hub.pair(&Who { name, kind }, r.from.ip(), code.as_deref(), known)
+            hub.pair(&Who { name, kind }, (source.ip, source.far), code.as_deref(), known)
         }
     };
     let refused = |status, why| Response::json(status, &json!({ "error": why }));
     Ok(match answer {
         Paired::In(token) => {
             let age = COOKIE_DAYS * 24 * 3600;
-            let cookie =
-                format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}");
+            let secure = if source.far { "; Secure" } else { "" };
+            let cookie = format!(
+                "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{secure}"
+            );
             Response::json(200, &json!({})).with("Set-Cookie", cookie)
         }
         Paired::Asked(secret) => Response::json(202, &json!({ "ask": secret })),
@@ -504,7 +523,7 @@ mod tests {
         /// Mã trong QR đang hiện.
         fn code(&self) -> String {
             self.hub.invite();
-            let url = self.hub.view().link.unwrap().url.clone();
+            let url = self.hub.view().link().unwrap().url.clone();
             url.split_once("#c=").unwrap().1.to_owned()
         }
 
@@ -590,7 +609,7 @@ mod tests {
         assert_eq!(answer.status, 200);
         assert!(answer.header("Set-Cookie").unwrap().contains("HttpOnly; SameSite=Strict"));
         assert_eq!(phone.state()["you"], "Máy của Tí");
-        assert!(desk.hub.view().link.is_none(), "dùng xong thì cất mã");
+        assert!(desk.hub.view().link().is_none(), "dùng xong thì cất mã");
 
         let mut other = Phone { desk: &desk, cookie: String::new() };
         let answer = other.pair(&json!({ "name": "Máy của Tí", "code": code }));
@@ -599,7 +618,7 @@ mod tests {
         // Quét lại bằng máy đã liên kết thì vẫn là máy đó, và mã cũng hết hiệu lực.
         assert_eq!(phone.pair(&json!({ "name": "x", "code": desk.code() })).status, 200);
         assert_eq!(desk.hub.view().peers.len(), 1);
-        assert!(desk.hub.view().link.is_none());
+        assert!(desk.hub.view().link().is_none());
 
         // Hai máy cùng tên thì máy sau có số.
         assert_eq!(other.pair(&json!({ "name": "Máy của Tí", "code": desk.code() })).status, 200);
@@ -683,6 +702,52 @@ mod tests {
         assert_eq!(raw("OPTIONS", &host, "Origin: http://evil.example\r\n"), "403");
         assert_eq!(desk.hub.view().peers.len(), 1);
         assert_eq!(raw("POST", &host, &format!("X-Tomo: 1\r\nOrigin: http://{host}\r\n")), "204");
+        assert!(desk.hub.view().peers.is_empty());
+    }
+
+    #[test]
+    fn a_phone_far_away_comes_in_through_the_tunnel() {
+        const FAR: &str = "mot-hai.trycloudflare.com";
+        let desk = Desk::new("tunnel");
+        let raw = |method: &str, path: &str, extra: &str, body: &Value| {
+            let body = body.to_string();
+            let text = format!(
+                "{method} {path} HTTP/1.1\r\nHost: {FAR}\r\nX-Tomo: 1\r\nConnection: close\r\n\
+                 Content-Length: {}\r\n{extra}\r\n{body}",
+                body.len()
+            );
+            super::super::server::tests::raw(&desk.server, text.as_bytes())
+        };
+        let status = |answer: &str| answer[9..12].to_owned();
+        let pair = |ip: &str, body: &Value| {
+            let from = format!("Origin: https://{FAR}\r\nCf-Connecting-Ip: {ip}\r\n");
+            raw("POST", "/api/1/pair", &from, body)
+        };
+        // Đường hầm chưa mở thì đây là một tên miền lạ.
+        assert_eq!(status(&raw("GET", "/", "", &json!({}))), "403");
+        desk.hub.tunnel_for_tests(FAR);
+        assert_eq!(status(&raw("GET", "/", "", &json!({}))), "200");
+        let http = format!("Origin: http://{FAR}\r\n");
+        assert_eq!(status(&raw("POST", "/api/1/pair", &http, &json!({}))), "403");
+
+        // Không có mã thì không được hỏi xin, để người lạ khỏi làm phiền.
+        assert_eq!(status(&pair("203.0.113.5", &json!({ "name": "Lạ" }))), "403");
+        assert!(desk.hub.view().guests.is_empty());
+        // Một người đoán mò không khóa được người khác.
+        for _ in 0..5 {
+            assert_eq!(status(&pair("203.0.113.5", &json!({ "code": "00000000" }))), "403");
+        }
+        assert_eq!(status(&pair("203.0.113.5", &json!({ "code": desk.code() }))), "429");
+        let answer = pair("2001:db8::7", &json!({ "name": "Ở xa", "code": desk.code() }));
+        assert_eq!(status(&answer), "200");
+        let cookie = answer.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap();
+        assert!(cookie.contains("; Secure"));
+        let cookie = format!("Cookie: {}\r\n", cookie.split(';').next().unwrap());
+        assert_eq!(status(&raw("GET", "/api/1/state", &cookie, &json!({}))), "200");
+        assert_eq!(desk.hub.view().peers.len(), 1);
+        // Đóng đường hầm thì máy đó cũng hết đường vào.
+        desk.hub.close_way(super::super::hub::Way::Far);
+        assert_eq!(status(&raw("GET", "/api/1/state", &cookie, &json!({}))), "403");
         assert!(desk.hub.view().peers.is_empty());
     }
 
@@ -946,7 +1011,7 @@ mod tests {
         // Chưa có máy nào: hiện mã, máy đầu tiên vào là nhận được.
         desk.hub.drop_files(make("a"));
         assert_eq!(desk.hub.view().waiting, 1);
-        let url = desk.hub.view().link.unwrap().url.clone();
+        let url = desk.hub.view().link().unwrap().url.clone();
         let mut phone = Phone { desk: &desk, cookie: String::new() };
         phone.pair(&json!({ "name": "A", "code": url.split_once("#c=").unwrap().1 }));
         desk.until(|_| offer(&phone)["rows"][0]["name"] == "a");
@@ -958,7 +1023,7 @@ mod tests {
         let other = desk.phone();
         desk.hub.drop_files(make("c"));
         assert_eq!(desk.hub.view().waiting, 1);
-        assert!(desk.hub.view().link.is_none());
+        assert!(desk.hub.view().link().is_none());
         desk.hub.send_waiting(desk.hub.view().peers[1].id);
         desk.until(|_| offer(&other)["rows"][0]["name"] == "c");
         assert_eq!(desk.hub.view().waiting, 0);
@@ -1025,7 +1090,7 @@ mod tests {
         )
         .unwrap();
         desk.hub.invite();
-        eprintln!("{}", desk.hub.view().link.unwrap().url);
+        eprintln!("{}", desk.hub.view().link().unwrap().url);
         let end = std::time::Instant::now() + Duration::from_secs(1800);
         let mut known = 0;
         while std::time::Instant::now() < end && !desk.temp.0.join("dừng").exists() {
@@ -1038,9 +1103,9 @@ mod tests {
                 desk.hub.offer(&paths, view.peers.last().unwrap().id);
             }
             known = view.peers.len();
-            if view.link.is_none() {
+            if view.link().is_none() {
                 desk.hub.invite();
-                eprintln!("{}", desk.hub.view().link.unwrap().url);
+                eprintln!("{}", desk.hub.view().link().unwrap().url);
             }
             if let Some(guest) = view.guests.first() {
                 eprintln!("cho {} vào", guest.name);

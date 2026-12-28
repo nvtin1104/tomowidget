@@ -244,8 +244,17 @@ pub fn reveal(path: &Path) {
 }
 
 pub fn open_folder(path: &Path) {
+    open(path.as_os_str());
+}
+
+/// Mở một địa chỉ https có sẵn trong app bằng trình duyệt của người dùng.
+pub fn open_url(url: &'static str) {
+    open(url.as_ref());
+}
+
+fn open(what: &std::ffi::OsStr) {
     let mut open = Command::new("xdg-open");
-    open.arg(path);
+    open.arg(what);
     // Đợi nó kết thúc để không còn tiến trình xác sống.
     std::thread::spawn(move || open.status());
 }

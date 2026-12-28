@@ -297,7 +297,9 @@ impl Hub {
 
     /// Địa chỉ của máy này ở từng card mạng.
     pub fn places(&self) -> Vec<Ipv4Addr> {
-        self.lock().addresses.iter().map(|a| a.ip).collect()
+        let state = self.lock();
+        let own = state.ways.own_address().filter(|_| state.ways.own == super::Gate::Open);
+        state.addresses.iter().map(|a| a.ip).chain(own).collect()
     }
 
     /// Nghe thấy một máy chào trong mạng. Trả về `true` nếu nó vừa mới tới.

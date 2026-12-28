@@ -6,11 +6,13 @@
 mod incoming;
 mod outgoing;
 mod peers;
+mod ways;
 mod work;
 
 pub use incoming::{Declared, Refusal};
 pub use outgoing::{Item, Parcel};
 pub use peers::{End, Hello, Meet};
+pub use ways::{Card, Gate, Snag, Way, Ways};
 pub use work::PORT;
 
 use super::files::Incoming;
@@ -30,8 +32,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Mã trong QR dùng được trong chừng này.
-pub const CODE_TIME: Duration = Duration::from_secs(180);
 /// Sai mã chừng này lần thì phải đợi.
 const WRONG: u32 = 5;
 const LOCKED: Duration = Duration::from_secs(60);
@@ -115,6 +115,7 @@ pub enum Door {
 /// Mã QR đang hiện.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
+    /// Địa chỉ trang web, hoặc lời mời vào Wi-Fi của máy này.
     pub url: String,
     pub from: Instant,
     pub until: Instant,
@@ -182,7 +183,9 @@ pub struct View {
     pub addresses: Vec<Address>,
     /// Vị trí của địa chỉ đang dùng trong `addresses`.
     pub chosen: usize,
-    pub link: Option<Arc<Link>>,
+    pub ways: Ways,
+    /// Thẻ liên kết đang mở.
+    pub card: Option<Card>,
     pub peers: Vec<Peer>,
     /// Các máy tính ở gần chưa liên kết.
     pub near: Vec<Peer>,
@@ -201,6 +204,14 @@ impl View {
     /// Chưa có máy nào nhận được file ngay. Máy tính đã quen mà đang vắng thì không tính.
     pub fn alone(&self) -> bool {
         self.peers.iter().all(|p| p.direct && !p.online)
+    }
+
+    /// Mã QR đang hiện.
+    pub fn link(&self) -> Option<&Arc<Link>> {
+        match &self.card {
+            Some(Card::Code(link)) => Some(link),
+            _ => None,
+        }
     }
 
     /// Mọi máy có mặt trên quỹ đạo. Mạng đông thì chỉ hiện vài máy ở gần, phần còn lại nằm ở trang
@@ -226,6 +237,8 @@ struct Device {
     /// Đổi khi trang web ở máy đó cần vẽ lại.
     version: u64,
     sent: u64,
+    /// Vào qua đường hầm. Đường hầm đóng thì máy này không quay lại được nữa.
+    far: bool,
     /// Có khi máy đó cài TomoWidget.
     mate: Option<Mate>,
 }
@@ -242,6 +255,7 @@ impl Device {
             online: true,
             version: 1,
             sent: 0,
+            far: false,
             mate: None,
         }
     }
@@ -275,6 +289,13 @@ struct Code {
     until: Instant,
 }
 
+impl Code {
+    fn new(way: Way) -> Self {
+        let from = Instant::now();
+        Self { text: secret(8), from, until: from + way.code_time() }
+    }
+}
+
 #[derive(Default)]
 struct State {
     version: u64,
@@ -286,6 +307,8 @@ struct State {
     addresses: Vec<Address>,
     /// Tên card mạng người dùng tự chọn.
     chosen: Option<String>,
+    ways: Ways,
+    /// Còn mã là thẻ liên kết còn mở.
     code: Option<Code>,
     link: Option<Arc<Link>>,
     devices: Vec<Device>,
@@ -433,14 +456,18 @@ impl State {
 
     /// Vẽ lại mã QR cho mã và địa chỉ hiện tại.
     fn draw_link(&mut self) {
-        let address = self.addresses.get(self.chosen_index());
-        self.link = match (&self.code, self.door, address) {
-            (Some(code), Door::Open(port), Some(at)) => {
-                let url = format!("http://{}:{port}/#c={}", at.ip, code.text);
+        let url = match (&self.code, self.door) {
+            (Some(code), Door::Open(port)) => self.url(port, &code.text),
+            _ => None,
+        };
+        self.link = match (&self.code, url) {
+            (Some(code), Some(url)) => {
                 if self.link.as_ref().is_some_and(|link| link.url == url) {
                     return;
                 }
-                QrCode::encode_text(&url, QrCodeEcc::Medium).ok().map(|qr| {
+                // Địa chỉ đường hầm dài, giảm phần dự phòng để các ô còn đủ to.
+                let spare = if url.len() > 64 { QrCodeEcc::Low } else { QrCodeEcc::Medium };
+                QrCode::encode_text(&url, spare).ok().map(|qr| {
                     let cells = (0..qr.size())
                         .flat_map(|y| (0..qr.size()).map(move |x| (x, y)))
                         .map(|(x, y)| qr.get_module(x, y))
@@ -512,7 +539,8 @@ impl Hub {
             door: state.door,
             addresses: state.addresses.clone(),
             chosen: state.chosen_index(),
-            link: state.link.clone(),
+            ways: state.ways.clone(),
+            card: state.card(),
             peers: peers.collect(),
             near: state.near(),
             meet: state.meet(),
@@ -527,8 +555,7 @@ impl Hub {
     /// Hiện mã QR mới. Mã cũ hết dùng được.
     pub fn invite(&self) {
         self.change(|state| {
-            let from = Instant::now();
-            state.code = Some(Code { text: secret(8), from, until: from + CODE_TIME });
+            state.code = Some(Code::new(state.ways.now));
             state.draw_link();
         });
     }
@@ -596,11 +623,12 @@ impl Hub {
 
     // ------------------------------------------------------------ cho máy chủ
 
-    /// Một máy muốn vào, có mã hoặc không. `known` là chuỗi máy đó được phát lần trước.
+    /// Một máy muốn vào, có mã hoặc không. `known` là chuỗi máy đó được phát lần trước, `far` là nó
+    /// vào qua đường hầm.
     pub fn pair(
         self: &Arc<Self>,
         who: &Who,
-        ip: IpAddr,
+        (ip, far): (IpAddr, bool),
         code: Option<&str>,
         known: Option<&str>,
     ) -> Paired {
@@ -619,7 +647,9 @@ impl Hub {
                 return (Paired::In(token), fits.then_some(id));
             }
             if code.is_none() {
-                return (state.knock(who, ip), None);
+                // Ai trên Internet cũng mở được trang qua đường hầm, nên ở đó không có mã thì khỏi
+                // hỏi, kẻo người lạ làm phiền được.
+                return (if far { Paired::Wrong } else { state.knock(who, ip) }, None);
             }
             if state.locked(ip) {
                 return (Paired::Locked, None);
@@ -631,10 +661,13 @@ impl Hub {
                 return (Paired::Wrong, None);
             }
             state.wrong.remove(&ip);
-            match state.link_device(who) {
-                Some((id, token)) => (Paired::In(token), Some(id)),
-                None => (Paired::Crowded, None),
+            let Some((id, token)) = state.link_device(who) else {
+                return (Paired::Crowded, None);
+            };
+            if let Some(device) = state.device(id) {
+                device.far = far;
             }
+            (Paired::In(token), Some(id))
         });
         if let Some(id) = linked {
             self.welcome(id);
