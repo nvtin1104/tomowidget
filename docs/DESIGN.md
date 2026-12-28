@@ -156,6 +156,7 @@ The computer sits in the middle and linked devices circle it. Drop files on a de
 | Shared state: devices, transfers, received files | `hub.rs` and `hub/`. One copy for the whole app, whatever the number of widgets. |
 | Server, calls, zip files | `server.rs`, `api.rs`, `zip.rs` |
 | Two computers | `key.rs` holds this computer's key and the encryption, `find.rs` finds others on the network, `dial.rs` and `peer.rs` are the calling side, `hub/peers.rs` decides who calls and remembers links |
+| Other networks | `tunnel.rs` runs Cloudflare's tool, `hotspot.rs` and `hotspot/` broadcast Wi-Fi, `hub/ways.rs` opens and closes both |
 | Web page for phones | `page.html`, filled in by `page.rs` with the theme colors and the phone's language |
 | Saving files safely | `files.rs` |
 | Choosing the address | `net.rs`. Cards with a way out to the network come first, and those of virtual machines are left out. The arrows below the QR code switch between addresses. |
@@ -163,6 +164,7 @@ The computer sits in the middle and linked devices circle it. Drop files on a de
 | Drawing and motion | `orbit.rs` draws, `stage.rs` moves |
 
 - **Computers nearby** have a dashed outline until they are linked. Clicking one, or dropping files on it, starts linking: both screens show the same six digits. The widget shows a few of them; the widget's page lists all and takes an address when the network keeps computers from finding each other.
+- **The QR card** has three ways in: the same Wi-Fi, over the Internet, and Wi-Fi made by the computer. The last two open only when the user presses the button. A small icon next to the computer's name shows that one is open.
 - **Dropping on the middle** sends to the only device. With several devices, the files wait until you pick one. With none, the QR code appears and the first device to join gets them.
 - **Sharing is one switch for the whole app.** On, ask first and the receive folder are shared settings, because there is one port and one folder.
 - **Dragging out** offers copy and move, so the target decides as usual: a file manager moves within a drive and copies to another. A file that was moved or deleted leaves the row.
@@ -243,13 +245,15 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Six tests are ignored by default. Five use real data from this computer: `real_data`, `real_session`, `real_control`, `real_sound` and `real_lookup`. `real_control` changes what is playing, and `real_lookup` contacts LRCLIB. Run one by name:
+Six tests are ignored by default, and a seventh on Linux. Five use real data from this computer: `real_data`, `real_session`, `real_control`, `real_sound` and `real_lookup`. `real_control` changes what is playing, and `real_lookup` contacts LRCLIB. Run one by name:
 
 ```powershell
 cargo test real_session -- --ignored --nocapture
 ```
 
-The sixth, `serve_the_page`, serves the sharing page with sample files for half an hour so you can open it in a browser on this computer. Set `TOMOWIDGET_SHARE_BIND` to `127.0.0.1` to keep the real app from listening on the network while you test.
+`real_manager`, on Linux only, asks NetworkManager to check the settings for the computer's own Wi-Fi and broadcasts nothing.
+
+The last one, `serve_the_page`, serves the sharing page with sample files for half an hour so you can open it in a browser on this computer. Set `TOMOWIDGET_SHARE_BIND` to `127.0.0.1` to keep the real app from listening on the network while you test.
 
 ### Linux build image
 
@@ -280,11 +284,11 @@ The result is in `target\dist`. On Windows, the C runtime is linked into the `.e
 
 ## Status
 
-The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0. File sharing with phones and between computers on the same network is new and not released yet.
+The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0. File sharing with phones and between computers is new and not released yet.
 
 ### Not built yet
 
-- [ ] **More ways to share files.** Over the internet, over Wi-Fi made by the computer, with an Android app, and over Bluetooth.
+- [ ] **More ways to share files.** With an Android app, and over Bluetooth.
 - [ ] **Widgets from outside the app.** The manifest and settings schema are already plain data so they can be loaded from a package, but there is no package format, loader or isolation yet.
 - [ ] **Widget store.** Depends on external widgets.
 - [ ] **Installer, code signing and automatic updates.** On Windows the app is a single unsigned `.exe`; on Linux there is a `.deb` but no package repository.
@@ -305,6 +309,8 @@ The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates,
 - [ ] The music player on Linux with real sound and lyrics. Eight templates have been checked on a virtual screen with a sample MPRIS player.
 - [ ] File sharing with a real phone in the long run: large files, and leaving the browser in the middle. Linking and sending have been tried by hand.
 - [ ] Two real computers on a real Wi-Fi network. Linking and transfers have been checked between Windows and a Linux container, and finding each other between copies on one computer and between containers.
+- [ ] File sharing over the Internet with a real phone on another network. On Windows, sending and receiving through a real tunnel has been checked from the same computer. The Linux version has only been tested with a stand-in for `cloudflared`.
+- [ ] A phone joining the computer's own Wi-Fi. On Windows, broadcasting has been checked with one Wi-Fi card (MediaTek MT7920), without a device joining. On Linux, a real NetworkManager (1.36) has accepted the settings, but nothing has been broadcast yet.
 - [ ] Dragging files in and out on Windows with a real mouse. On Linux it was tested with a mouse on a virtual screen, with Thunar and PCManFM-Qt.
 - [ ] The **Allow** button for the Windows firewall. Reading the rules has been checked.
 - [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.

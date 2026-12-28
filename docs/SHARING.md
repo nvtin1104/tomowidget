@@ -8,6 +8,7 @@ This page describes how the file sharing widget talks to other devices. For the 
 - [Sending a file to the computer](#sending-a-file-to-the-computer)
 - [Getting a file from the computer](#getting-a-file-from-the-computer)
 - [Between two computers](#between-two-computers)
+- [From other networks](#from-other-networks)
 - [Safety](#safety)
 - [Limits](#limits)
 
@@ -17,7 +18,7 @@ The computer runs a small HTTP/1.1 server. A phone opens its web page in a brows
 
 The server listens on TCP port 47820, or on the first free port of the next nine. It is open only while sharing is on and a sharing widget is showing. When the last widget is hidden, transfers in progress finish first, then the port closes.
 
-Traffic with a **browser is not encrypted**. Browsers reject certificates that a computer signs for itself, so the page has to use plain HTTP. Anyone who can listen in on the network can read the files. Use it on networks you trust.
+Traffic with a **browser on the same network is not encrypted**. Browsers reject certificates that a computer signs for itself, so the page has to use plain HTTP. Anyone who can listen in on the network can read the files. Use it on networks you trust, or let the computer make [its own Wi-Fi](#wi-fi-made-by-the-computer).
 
 Traffic **between two computers** that run TomoWidget is encrypted with TLS 1.3. Both kinds use the same port: a connection that starts with the byte `0x16` is TLS, anything else is plain HTTP.
 
@@ -32,7 +33,7 @@ The QR code holds a link such as `http://192.168.1.20:47820/#c=k3v9…`. The par
 
 A linked device gets a random token in a cookie named `tomo`. The cookie is `HttpOnly` and `SameSite=Strict` and lasts 7 days, but the computer keeps the token only in memory. It forgets every device when sharing is turned off or the app closes.
 
-A code works once and expires after 3 minutes. After five wrong codes, an address has to wait for a minute. An address the user refused has to wait for a minute as well.
+A code works once and expires after 3 minutes, or after 10 minutes when it goes [over the Internet](#over-the-internet). After five wrong codes, an address has to wait for a minute. An address the user refused has to wait for a minute as well.
 
 ## Calls
 
@@ -142,11 +143,50 @@ These calls need the key of a linked computer:
 - **A file that changes while it is being sent is skipped,** because its two halves would not fit together.
 - **Files for a computer that is off** wait until it is back, as long as the sending app stays open.
 
+## From other networks
+
+Both ways below are off until the user opens them on the QR card or on the widget's page. They close when sharing is turned off, when the app closes, or after 30 minutes without use.
+
+### Over the Internet
+
+The app runs [`cloudflared`](https://github.com/cloudflare/cloudflared), Cloudflare's own free tool, which the user installs once. It opens a **quick tunnel**: a random `https` address under `trycloudflare.com` that leads to the port on this computer and needs no account. The QR code then holds that address.
+
+```
+cloudflared tunnel --config <own file> --no-autoupdate --protocol auto --grace-period 1s --metrics 127.0.0.1:<port> --url http://127.0.0.1:<sharing port>
+```
+
+1. `/quicktunnel` on the metrics port gives the address, and `/ready` tells when the tunnel is connected.
+2. The app waits until the new name is in DNS before it shows the QR code. A phone that asks too early is told the name does not exist, and its network remembers that for a minute. For the same reason the app asks the name servers of `trycloudflare.com` directly. In tests, opening took between 6 and 38 seconds.
+3. `cloudflared` ends with the app, even when the app crashes: through a job object on Windows and a parent-death signal on Linux.
+
+Requests from the tunnel follow stricter rules:
+
+- They are accepted only from this computer itself, only with the tunnel's current host name, and only with an `https` origin.
+- Without a valid code, a device is refused. The widget does not ask the user, because the address is public.
+- The address in `CF-Connecting-IP` is the one that has to wait after wrong codes.
+- The cookie is also marked `Secure`.
+- Closing the tunnel unlinks the devices that came through it, because the next tunnel has another address.
+
+**Cloudflare can read the files.** The connection is encrypted up to Cloudflare and from there to this computer, but not from end to end. Quick tunnels are meant for testing, come without any promise that they work, and Cloudflare refuses new ones for a while after too many in a short time.
+
+### Wi-Fi made by the computer
+
+The phone joins a network that this computer broadcasts, so nothing else is needed. The name is `TomoWidget-` and four characters. The password has ten random characters and is new every time. The QR card has two steps: the first code joins the Wi-Fi, the second opens the page. The card moves on by itself when a device joins.
+
+| | Windows | Linux |
+|---|---|---|
+| Made with | Wi-Fi Direct, in the mode for devices that do not know it | NetworkManager, as a temporary connection bound to the app |
+| Address of the computer | `192.168.137.1` | Chosen by NetworkManager, usually `10.42.0.1` |
+| Current Wi-Fi | Stays connected, but may drop for a moment | Ends while broadcasting, unless there is a second Wi-Fi card |
+| Internet for the phone | No | Through the computer, if it has another connection |
+
+Windows needs no admin rights for this. On Linux, the system decides who may share a connection; most desktops allow it for the user who is signed in at the screen. The Wi-Fi card limits the number of devices, often to 8.
+
 ## Safety
 
 - **Only linked computers get past the first step.** An unknown key can only call `meet` and `leave`; everything else returns 401. The keys and this computer's private key are in `share.json`. On Linux only the user can read that file.
 
-- **Other websites cannot use the server.** The `Host` header has to be an IP address or `localhost`, which stops DNS rebinding. Calls that change something need a matching `Origin` and the `X-Tomo` header.
+- **Other websites cannot use the server.** The `Host` header has to be an IP address, `localhost` or the open tunnel's name, which stops DNS rebinding. Calls that change something need a matching `Origin` and the `X-Tomo` header.
 - **File names from other devices are cleaned.** Folders outside the receive folder, reserved names on Windows, control characters and characters that hide the real extension are removed.
 - **Nothing is overwritten.** A second `photo.jpg` becomes `photo (2).jpg`. A file is written with the ending `.tomopart` and renamed when it is complete. If the app closes in the middle, leftovers older than a day are deleted when a sharing widget is next shown.
 - **Received files are never opened by the app.** On Windows they are marked as coming from the internet, so Windows and Office show their usual warnings.
