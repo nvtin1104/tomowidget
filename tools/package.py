@@ -26,6 +26,9 @@ STANDARD_TEXTS = {
     "BSL-1.0": ("error-code", "LICENSE"),
 }
 
+# Crate chỉ để giấy phép ở lời chú thích đầu mã nguồn.
+IN_SOURCE = {"qrcodegen": "src/lib.rs"}
+
 # Ngoài libasound2, các thư viện X11 và OpenGL được mở lúc chạy nên dpkg-shlibdeps không thấy.
 # tzdata: múi giờ cho đồng hồ và báo thức.
 CONTROL = """Package: tomowidget
@@ -109,6 +112,9 @@ def license_texts(package, standard):
     folder = Path(package["manifest_path"]).parent
     files = [f for f in sorted(folder.iterdir()) if f.is_file() and LICENSE_FILE.match(f.name)]
     texts = [read(f) for f in files]
+    if source := IN_SOURCE.get(package["name"]):
+        comment = read(folder / source).removeprefix("/*").split("*/")[0]
+        texts.append("\n".join(line.strip().removeprefix("*").strip() for line in comment.splitlines()).strip())
     if not texts:
         name = next((n for n in standard if n in (package["license"] or "")), None)
         if name is None:
