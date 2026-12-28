@@ -1,7 +1,10 @@
 //! Các lời gọi mà trang web và app ở máy khác dùng, mô tả ở `docs/SHARING.md`.
 
 use super::files::{self, BLOCK, Halt};
-use super::hub::{Declared, Hub, Id, Kind, Paired, Parcel, Refusal, Trouble, Visit, Who};
+use super::hub::{
+    Declared, Hello, Hub, Id, Item, Kind, Paired, Parcel, Refusal, Trouble, Visit, Who,
+};
+use super::key::{Key, hex, unhex};
 use super::server::{Handler, Reply, Request, Response};
 use super::{net, page, zip};
 use serde::Deserialize;
@@ -33,13 +36,27 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
     let call = match (method.as_str(), &parts[..]) {
         ("GET", [""]) => return Ok(page::show(r.header("accept-language").unwrap_or_default())),
         ("GET", ["icon.png"]) => return Ok(page::icon()),
-        ("POST", ["api", "1", "pair"]) => return pair(hub, r),
+        ("POST", ["api", "1", "pair"]) if r.peer.is_none() => return pair(hub, r),
+        ("POST", ["api", "1", "meet"]) => return meet(hub, r),
+        ("POST", ["api", "1", "leave"]) if r.peer.is_some() => {
+            r.peer.into_iter().for_each(|key| hub.goodbye(key));
+            return Ok(Response::empty(204));
+        }
         (_, ["api", "1", call @ ..]) => call,
         ("GET", _) => return Err(404),
         _ => return Err(405),
     };
-    let visit = r.cookie(COOKIE).and_then(|token| hub.visit(token)).ok_or(401_u16)?;
+    let visit = match r.peer {
+        // Máy tính khác được nhận ra bằng khóa của nó.
+        Some(key) => hub.visit_mate(key),
+        None => r.cookie(COOKIE).and_then(|token| hub.visit(token)),
+    };
+    let visit = visit.ok_or(401_u16)?;
     let device = visit.device;
+    if r.peer.is_some() && call != ["join"] && !hub.serves(device) {
+        // Cuộc gọi này đã được thay bằng cuộc gọi khác.
+        return Err(409);
+    }
     match (method.as_str(), call) {
         ("GET", ["state"]) => {
             let since = r.query("since").and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -55,7 +72,9 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
                 files: Vec<Declared>,
             }
             let Sending { key, files } = r.json()?;
-            let (batch, ids, ask) = hub.declare(device, &key, &files).ok_or(413_u16)?;
+            let declared = hub.declare(device, &key, &files);
+            let (batch, ids, ask) =
+                declared.map_err(|why| if why == Refusal::Gone { 410 } else { 413_u16 })?;
             Ok(Response::json(200, &json!({ "batch": batch, "ids": ids, "ask": ask })))
         }
         ("GET", ["files", id]) => Ok(match hub.received(device, number(id)?) {
@@ -88,10 +107,111 @@ fn route(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
             Ok(Response::empty(204))
         }
         ("POST", ["leave"]) => {
-            hub.disconnect(device);
+            hub.left(device);
+            Ok(Response::empty(204))
+        }
+        _ if r.peer.is_some() => mate(hub, visit, method.as_str(), call, r),
+        _ => Err(404),
+    }
+}
+
+/// Những lời gọi chỉ có giữa hai máy tính.
+fn mate(
+    hub: &Arc<Hub>,
+    visit: Visit,
+    method: &str,
+    call: &[&str],
+    r: &mut Request<'_>,
+) -> Result<Response, u16> {
+    #[derive(Deserialize)]
+    struct About {
+        id: Id,
+        #[serde(default)]
+        lost: bool,
+        #[serde(default)]
+        why: String,
+    }
+    let device = visit.device;
+    match (method, call) {
+        ("POST", ["join"]) => {
+            #[derive(Deserialize)]
+            struct Joining {
+                #[serde(flatten)]
+                hello: Hello,
+                /// Những lượt máy kia còn đang gửi.
+                #[serde(default)]
+                keys: Vec<String>,
+            }
+            let Joining { hello, keys } = r.json()?;
+            if !hub.join(device, &hello, r.from.ip()) {
+                return Err(409);
+            }
+            hub.keep_only(device, &keys);
+            Ok(Response::json(200, &json!(hub.hello())))
+        }
+        ("GET", ["look", offer]) => {
+            let load = hub.load(device, number(offer)?).ok_or(404_u16)?;
+            let files: Vec<_> = load.items.iter().map(Item::declare).collect();
+            Ok(Response::json(200, &json!({ "key": load.key, "files": files })))
+        }
+        ("GET", ["get", offer, row, piece]) => {
+            let place = (number(row)? as usize, number(piece)? as usize);
+            let parcel = hub.piece(device, number(offer)?, place.0, place.1).ok_or(404_u16)?;
+            get(hub, visit, &parcel, r)
+        }
+        ("POST", [call @ ("skip" | "asked" | "got" | "refuse")]) => {
+            let About { id, lost, why } = r.json()?;
+            match *call {
+                "skip" => hub.skip(device, id),
+                "asked" => hub.asked(device, id, true),
+                "got" => hub.delivered(device, id, lost),
+                _ => {
+                    let why = match why.as_str() {
+                        "refused" => Trouble::Refused,
+                        "many" => Trouble::Many,
+                        "theirs" => Trouble::Theirs,
+                        _ => Trouble::Lost,
+                    };
+                    hub.undelivered(device, id, why);
+                }
+            }
             Ok(Response::empty(204))
         }
         _ => Err(404),
+    }
+}
+
+/// Một máy tính muốn làm quen. Lần đầu nó nộp dấu của một số bí mật, lần sau mở số đó ra.
+fn meet(hub: &Arc<Hub>, r: &mut Request<'_>) -> Result<Response, u16> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Meeting {
+        Promise {
+            #[serde(flatten)]
+            hello: Hello,
+            commit: String,
+        },
+        Open {
+            open: String,
+        },
+    }
+    let bytes = |text: String| unhex(&text).and_then(|b| b.try_into().ok()).ok_or(400_u16);
+    let key: Key = r.peer.ok_or(404_u16)?;
+    match r.json()? {
+        Meeting::Promise { hello, commit } => {
+            let nonce = hub.promise(key, r.from.ip(), &hello, bytes(commit)?)?;
+            let mut answer = json!(hub.hello());
+            answer["nonce"] = hex(&nonce).into();
+            Ok(Response::json(200, &answer))
+        }
+        Meeting::Open { open } => {
+            let secret = hub.open_promise(key, bytes(open)?).ok_or(403_u16)?;
+            Ok(Response::empty(match hub.wait_for_answer(&secret, &r.line, PATIENCE) {
+                Paired::In(_) => 200,
+                Paired::Asked(_) => 202,
+                _ => 403,
+            }))
+        }
     }
 }
 
@@ -224,11 +344,12 @@ fn get(hub: &Arc<Hub>, visit: Visit, parcel: &Parcel, r: &Request<'_>) -> Result
     // Xem thử ảnh trên trang thì chưa tính là đã tải về.
     let looking = r.query("view").is_some() && files::image_type(&parcel.name).is_some();
     let flight = (!looking).then(|| hub.depart(parcel));
-    let opened = parcel.pieces().pop().and_then(|piece| {
-        let file = File::open(&piece.path).ok()?;
+    let opened = parcel.path().and_then(|path| {
+        let file = File::open(path).ok()?;
         let data = file.metadata().ok()?;
         Some((file, data.len(), data.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
     });
+    let opened = opened.filter(|(_, size, time)| parcel.stands(*size, *time));
     let Some((mut file, size, time)) = opened else {
         if let Some(flight) = flight {
             flight.missing();
@@ -369,7 +490,7 @@ mod tests {
     impl Desk {
         fn new(name: &str) -> Self {
             let (hub, temp) = (Arc::<Hub>::default(), Temp::new(name));
-            let server = Server::start(HERE, handler(hub.clone())).unwrap();
+            let server = Server::start(HERE, None, handler(hub.clone())).unwrap();
             hub.open_for_tests(server.at);
             let desk = Self { hub, server, temp };
             desk.wish(false);
@@ -377,7 +498,7 @@ mod tests {
         }
 
         fn wish(&self, ask: bool) {
-            self.hub.watch(Wish { on: true, ask, folder: self.temp.0.clone() });
+            self.hub.watch(Wish { on: true, ask, find: false, folder: self.temp.0.clone() });
         }
 
         /// Mã trong QR đang hiện.
@@ -684,7 +805,7 @@ mod tests {
         // Một file nằm đúng chỗ của thư mục nhận.
         let folder = desk.temp.0.join("nhận");
         std::fs::write(&folder, "").unwrap();
-        desk.hub.watch(Wish { on: true, ask: false, folder });
+        desk.hub.watch(Wish { on: true, ask: false, find: false, folder });
         let phone = desk.phone();
         let ids = phone.declare(&json!([{ "name": "a", "size": 1 }]));
         let answer = phone.put(ids[0], 0, b"x");
@@ -891,7 +1012,7 @@ mod tests {
     fn serve_the_page() {
         let desk = Desk::new("page");
         let server =
-            Server::start(([127, 0, 0, 1], 47899).into(), handler(desk.hub.clone())).unwrap();
+            Server::start(([127, 0, 0, 1], 47899).into(), None, handler(desk.hub.clone())).unwrap();
         desk.hub.open_for_tests(server.at);
         std::fs::write(desk.temp.0.join("Hợp đồng thuê nhà 2026.pdf"), [7; 90_000]).unwrap();
         let logo = crate::logo::rgba(400);

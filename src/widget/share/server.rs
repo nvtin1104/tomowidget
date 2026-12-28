@@ -3,6 +3,7 @@
 //! Mỗi kết nối một luồng nên một máy chậm không giữ chân máy khác hay giao diện. Mọi thứ đọc được
 //! đều đến từ bên ngoài, nên độ dài, số kết nối và thời gian chờ đều có trần.
 
+use super::key::{Key, Own};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
@@ -36,6 +37,8 @@ pub struct Server {
 }
 
 struct Shared {
+    /// Có khóa thì nhận cả máy cài TomoWidget, qua đường mã hóa.
+    own: Option<Arc<Own>>,
     handler: Box<Handler>,
     closing: AtomicBool,
     open: Mutex<HashMap<u64, Line>>,
@@ -61,11 +64,11 @@ impl Shared {
 }
 
 impl Server {
-    pub fn start(at: SocketAddr, handler: Box<Handler>) -> io::Result<Self> {
+    pub fn start(at: SocketAddr, own: Option<Arc<Own>>, handler: Box<Handler>) -> io::Result<Self> {
         let listener = TcpListener::bind(at)?;
         let at = listener.local_addr()?;
         let closing = AtomicBool::new(false);
-        let shared = Arc::new(Shared { handler, closing, open: Mutex::default() });
+        let shared = Arc::new(Shared { own, handler, closing, open: Mutex::default() });
         let inside = shared.clone();
         let door = Builder::new().name("share".into()).spawn(move || accept(&listener, &inside))?;
         Ok(Self { at, shared, door: Some(door) })
@@ -115,7 +118,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     }
 }
 
-trait Stream: Read + Write + Send {}
+pub trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
 struct Socket {
@@ -128,13 +131,31 @@ struct Socket {
 pub struct Line(Arc<Socket>);
 
 impl Line {
-    fn new(stream: TcpStream) -> Self {
+    pub fn new(stream: TcpStream) -> Self {
         Self(Arc::new(Socket { stream, cut: AtomicBool::new(false) }))
     }
 
     pub fn cut(&self) {
         self.0.cut.store(true, Relaxed);
         let _ = self.0.stream.shutdown(Shutdown::Both);
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.0.cut.load(Relaxed)
+    }
+
+    /// Mỗi lần đọc đợi lâu nhất chừng này.
+    pub fn set_patience(&self, patience: Duration) -> io::Result<()> {
+        self.0.stream.set_read_timeout(Some(patience))
+    }
+
+    /// Byte đầu tiên máy kia gửi, chưa lấy ra khỏi đường. `None` là nó đóng mà không nói gì.
+    fn first(&self) -> io::Result<Option<u8>> {
+        self.set_patience(HEAD_TIME)?;
+        #[cfg(windows)]
+        self.wait()?;
+        let mut first = [0];
+        Ok((self.0.stream.peek(&mut first)? > 0).then_some(first[0]))
     }
 
     /// Máy kia đã đóng kết nối. Chỉ hỏi được khi không có luồng nào đang đọc.
@@ -175,7 +196,7 @@ impl Line {
 }
 
 /// Đường không mã hóa.
-struct Plain(Line);
+pub struct Plain(pub Line);
 
 impl Read for Plain {
     fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
@@ -195,15 +216,15 @@ impl Write for Plain {
 }
 
 /// Một kết nối, cùng phần đã đọc mà chưa dùng tới.
-struct Wire {
-    stream: Box<dyn Stream>,
-    line: Line,
-    held: Vec<u8>,
+pub struct Wire {
+    pub stream: Box<dyn Stream>,
+    pub line: Line,
+    pub held: Vec<u8>,
 }
 
 impl Wire {
     /// Đọc tới hết phần đầu của yêu cầu kế tiếp. `None` là máy kia đã đóng kết nối.
-    fn head(&mut self, patience: Duration) -> io::Result<Option<usize>> {
+    pub fn head(&mut self, patience: Duration) -> io::Result<Option<usize>> {
         let mut end = Instant::now() + patience;
         let mut started = false;
         loop {
@@ -232,7 +253,7 @@ impl Wire {
         }
     }
 
-    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+    pub fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
         if self.held.is_empty() {
             return self.stream.read(to);
         }
@@ -344,6 +365,8 @@ pub struct Request<'a> {
     query: String,
     headers: Vec<(String, String)>,
     pub from: SocketAddr,
+    /// Dấu của máy gọi tới, khi nó đi đường mã hóa.
+    pub peer: Option<Key>,
     pub line: Line,
     pub body: Body<'a>,
 }
@@ -364,7 +387,9 @@ impl Request<'_> {
     }
 
     pub fn json<T: DeserializeOwned>(&mut self) -> Result<T, u16> {
-        if self.body.left > LONGEST_JSON {
+        // Hai máy tính gửi cho nhau cả thư mục, nên danh sách file có thể rất dài.
+        let longest = if self.peer.is_some() { LONGEST_BODY } else { LONGEST_JSON };
+        if self.body.left > longest {
             return Err(413);
         }
         let mut text = vec![];
@@ -486,7 +511,12 @@ fn parse(bytes: &[u8]) -> Result<Head, u16> {
 fn serve(shared: &Shared, line: Line, from: SocketAddr) -> io::Result<()> {
     line.0.stream.set_nodelay(true)?;
     line.0.stream.set_write_timeout(Some(STUCK))?;
-    let stream = Box::new(Plain(line.clone()));
+    // Lời chào của TLS luôn bắt đầu bằng byte này, còn HTTP bắt đầu bằng chữ cái.
+    let secure = line.first()? == Some(0x16);
+    let (stream, peer): (Box<dyn Stream>, _) = match &shared.own {
+        Some(own) if secure => own.greet(line.clone()).map(|(stream, key)| (stream, Some(key)))?,
+        _ => (Box::new(Plain(line.clone())), None),
+    };
     let mut wire = Wire { stream, line, held: vec![] };
     let mut patience = HEAD_TIME;
     while !shared.closing.load(Relaxed) {
@@ -516,6 +546,7 @@ fn serve(shared: &Shared, line: Line, from: SocketAddr) -> io::Result<()> {
             query: head.query,
             headers: head.headers,
             from,
+            peer,
             line,
             body: Body { wire: &mut wire, left: head.len, greet: head.greet },
         };
@@ -542,6 +573,7 @@ pub mod tests {
     fn echo() -> Server {
         Server::start(
             HERE,
+            None,
             Box::new(|r| {
                 let mut body = String::new();
                 if r.path != "/skip" && r.body.read_to_string(&mut body).is_err() {
@@ -636,6 +668,7 @@ pub mod tests {
     fn a_short_stream_closes_the_connection() {
         let server = Server::start(
             HERE,
+            None,
             Box::new(|_| Response {
                 status: 200,
                 headers: vec![("X-Name", "a\r\nInjected: 1".into())],

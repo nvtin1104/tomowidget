@@ -4,12 +4,16 @@
 //! widget chỉ vẽ [`hub::View`] và chuyển thao tác của người dùng cho hub.
 
 mod api;
+mod dial;
 mod files;
+mod find;
 pub mod firewall;
 pub mod hub;
+mod key;
 mod net;
-mod orbit;
+pub mod orbit;
 mod page;
+mod peer;
 mod server;
 pub mod settings;
 mod stage;
@@ -145,7 +149,12 @@ impl Widget for Share {
 
 /// Widget muốn hub làm gì, theo cài đặt.
 fn wish(v: &Values) -> Wish {
-    Wish { on: v.bool(settings::ON), ask: v.bool(settings::ASK), folder: settings::folder(v) }
+    Wish {
+        on: v.bool(settings::ON),
+        ask: v.bool(settings::ASK),
+        find: v.bool(settings::FIND),
+        folder: settings::folder(v),
+    }
 }
 
 /// Nét chính của `view`. Đổi thì phải đánh thức widget; lượng đã truyền không tính, vì đang truyền
@@ -157,7 +166,13 @@ fn outline(view: &View) -> u64 {
     view.link.as_ref().map(|link| &link.url).hash(&mut h);
     for peer in &view.peers {
         (peer.id, &peer.name, peer.online).hash(&mut h);
-        (peer.sending.is_some(), peer.running, peer.sent).hash(&mut h);
+        (peer.sending.is_some(), peer.running, peer.asked, peer.sent).hash(&mut h);
+    }
+    for near in &view.near {
+        (near.id, &near.name).hash(&mut h);
+    }
+    if let Some(meet) = &view.meet {
+        (meet.id, &meet.name, &meet.code, meet.sure).hash(&mut h);
     }
     for guest in &view.guests {
         guest.id.hash(&mut h);
@@ -259,7 +274,7 @@ impl Play {
             ui.ctx().request_repaint();
         }
 
-        let busy = view.peers.iter().any(|p| p.running)
+        let busy = view.peers.iter().any(|p| p.running || p.sending.is_some() && p.direct)
             || view.tiles.iter().any(|tile| tile.step == Step::Running);
         if moving || carrying || self.dropped.is_some() {
             ui.ctx().request_repaint_after(FRAME);
@@ -290,7 +305,7 @@ impl Play {
         // Đang tắt thì đợi bật xong đã, vì tắt chia sẻ là bỏ hết những gì đang chờ.
         if let Some(all) = self.dropped.take_if(|all| view.on && all.when.elapsed() > GATHER) {
             match all.to {
-                Some(id) => hub().send(all.paths, id),
+                Some(id) => hub().give(all.paths, id),
                 None => hub().drop_files(all.paths),
             }
         }
@@ -300,7 +315,9 @@ impl Play {
     fn line(&self, view: &View, carrying: bool, ours: bool) -> (Line, Option<Box<dyn FnOnce()>>) {
         let plain = |text: String| (Line { text, ..Line::default() }, None);
         let strong = |text: String| (Line { text, strong: true, link: false }, None);
-        let peer = |id: Id| view.peers.iter().find(|p| p.id == id);
+        let peer = |id: Id| view.all().find(|p| p.id == id);
+        // Bấm vào giữa thì được mã QR, và quanh đó cũng không có máy nào để chọn.
+        let lone = view.alone() && view.near.is_empty();
         let percent = |part: f32| format!("{:.0}%", (part * 100.).floor());
         if !view.on {
             return match carrying {
@@ -324,18 +341,18 @@ impl Play {
             let online: Vec<_> = view.peers.iter().filter(|p| p.online).collect();
             let to = self.aim.and_then(peer).or(match online[..] {
                 [one] => Some(one),
-                _ => view.peers.first().filter(|_| view.peers.len() == 1),
+                _ => view.peers.first().filter(|p| view.peers.len() == 1 && !p.direct),
             });
             return strong(match to {
                 Some(to) => tf("Thả để gửi tới {}", &to.name),
-                None if view.peers.is_empty() => t("Thả vào đây rồi quét mã QR").into(),
+                None if lone => t("Thả vào đây rồi quét mã QR").into(),
                 None => t("Thả vào máy muốn gửi").into(),
             });
         }
         if let Some(note) = view.note {
             return strong(trouble(note).into());
         }
-        if view.waiting > 0 && !view.peers.is_empty() {
+        if view.waiting > 0 && !lone {
             return strong(tf("Bấm vào máy nhận {} mục", view.waiting));
         }
         if let Some(slot) = self.hover.slot.and_then(|id| view.tiles.iter().find(|t| t.id == id)) {
@@ -349,6 +366,9 @@ impl Play {
             let part = percent(peer.sending.unwrap_or(0.));
             return strong(match (peer.online, peer.running) {
                 (_, true) => tf("Đang gửi tới {}", format!("{} · {part}", peer.name)),
+                (true, _) if peer.asked => tf("Chờ {} đồng ý nhận", &peer.name),
+                (true, _) if peer.direct => tf("Đang gửi tới {}", &peer.name),
+                (false, _) if peer.direct => tf("Chờ {} mở TomoWidget", &peer.name),
                 (true, _) => tf("Bấm tải về trên {}", &peer.name),
                 (false, _) => tf("Mở lại trang web trên {}", &peer.name),
             });
@@ -358,7 +378,10 @@ impl Play {
             return strong(tf("Đang nhận từ {}", format!("{} · {part}", tile.sender)));
         }
         if let Some(peer) = self.aim.and_then(peer) {
-            return plain(tf("Chọn file gửi tới {}", &peer.name));
+            return plain(match peer.near {
+                true => tf("Bấm để liên kết với {}", &peer.name),
+                false => tf("Chọn file gửi tới {}", &peer.name),
+            });
         }
         match &self.news {
             Some((Event::Got(id), _)) => {
@@ -383,9 +406,10 @@ impl Play {
             }
             None => {}
         }
-        plain(match &view.peers[..] {
-            [] => t("Bấm để hiện mã QR, hoặc thả file vào đây").into(),
-            _ => t("Thả file vào đây, hoặc bấm để chọn").into(),
+        plain(match (view.alone(), lone) {
+            (false, _) => t("Thả file vào đây, hoặc bấm để chọn").into(),
+            (_, true) => t("Bấm để hiện mã QR, hoặc thả file vào đây").into(),
+            (_, false) => t("Bấm vào máy bên cạnh để liên kết").into(),
         })
     }
 
@@ -451,13 +475,13 @@ impl Play {
         pen: &Pen<'_>,
         hover: &mut Hover,
     ) {
-        let name = match (view.on, view.peers.is_empty()) {
+        let name = match (view.on, view.alone()) {
             (false, _) => t("Bật chia sẻ"),
             (true, true) => t("Hiện mã QR"),
             (true, false) => t("Chọn file để gửi"),
         };
         if press_area(ui, "core", l.core(), name).clicked() {
-            match (view.on, view.peers.is_empty()) {
+            match (view.on, view.alone()) {
                 (false, _) => switch(cx, true),
                 (true, true) => hub().invite(),
                 (true, false) => pick(None),
@@ -518,19 +542,24 @@ impl Play {
         (pen, carrying): (&Pen<'_>, bool),
         hover: &mut Hover,
     ) {
-        for peer in &view.peers {
+        for peer in view.all() {
             let Some(planet) = self.stage.planet(peer.id) else { continue };
             let size = Vec2::splat(stage::PLANET * 2.3 * l.s);
             let rect = Rect::from_center_size(l.at(planet.at()), size);
-            let name = tf("Chọn file gửi tới {}", &peer.name);
+            let name = match peer.near {
+                true => tf("Bấm để liên kết với {}", &peer.name),
+                false => tf("Chọn file gửi tới {}", &peer.name),
+            };
             if press_area(ui, ("planet", peer.id), rect, &name).clicked() {
-                if view.waiting > 0 {
+                if peer.near {
+                    hub().meet(peer.id);
+                } else if view.waiting > 0 {
                     hub().send_waiting(peer.id);
                 } else {
                     pick(Some(peer.id));
                 }
             }
-            if self.aim != Some(peer.id) || carrying {
+            if self.aim != Some(peer.id) || carrying || peer.near {
                 continue;
             }
             let sending = peer.sending.is_some();
@@ -605,17 +634,22 @@ impl Play {
 
 /// Hai nút của lời hỏi.
 fn answers(ui: &Ui, l: &Layout, ask: &Ask, hover: &mut Hover) {
-    let [frame, no, yes] = l.bubble();
+    let [frame, no, yes] = l.bubble(ask);
     // Chặn để bấm vào khung không trúng thứ nằm dưới.
     ui.interact(frame, ui.scope_id().with("share-ask"), Sense::click());
-    let accept = if matches!(ask, Ask::Guest(_)) { t("Cho phép") } else { t("Nhận") };
-    let no = press_area(ui, "no", no, t("Từ chối"));
-    let yes = press_area(ui, "yes", yes, accept);
-    (hover.no, hover.yes) = (no.hovered(), yes.hovered());
-    if no.clicked() || yes.clicked() {
+    let [refuse, accept] = orbit::words(ask);
+    let no = press_area(ui, "no", no, refuse);
+    let mut agreed = false;
+    if !ask.waiting() {
+        let yes = press_area(ui, "yes", yes, accept);
+        (hover.yes, agreed) = (yes.hovered(), yes.clicked());
+    }
+    hover.no = no.hovered();
+    if no.clicked() || agreed {
         match ask {
-            Ask::Guest(guest) => hub().answer(guest.id, yes.clicked()),
-            Ask::Files(tile) => hub().accept(tile.id, yes.clicked()),
+            Ask::Guest(guest) => hub().answer(guest.id, agreed),
+            Ask::Meet(_) => hub().confirm(agreed),
+            Ask::Files(tile) => hub().accept(tile.id, agreed),
         }
     }
 }
@@ -686,7 +720,7 @@ fn pick(to: Option<Id>) {
         OPEN.store(false, Relaxed);
         match to {
             _ if picked.is_empty() => {}
-            Some(id) => hub().send(picked, id),
+            Some(id) => hub().give(picked, id),
             None => hub().drop_files(picked),
         }
     });
@@ -698,6 +732,10 @@ fn trouble(why: Trouble) -> &'static str {
         Trouble::Folder => t("Không ghi được vào thư mục nhận"),
         Trouble::Missing => t("Không đọc được file muốn gửi"),
         Trouble::Lost => t("Mất kết nối giữa chừng"),
+        Trouble::Refused => t("Máy kia từ chối"),
+        Trouble::Theirs => t("Máy kia không lưu được file"),
+        Trouble::Many => t("Quá nhiều file cho một lượt gửi"),
+        Trouble::Unreachable => t("Không gọi được máy đó"),
     }
 }
 
@@ -750,8 +788,11 @@ fn demo() -> View {
         name: name.into(),
         kind,
         online: true,
+        near: false,
+        direct: false,
         sending,
         running: false,
+        asked: false,
         sent: 0,
     };
     let tile = |id, name: &str, thumb| Tile {

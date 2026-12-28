@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub const ON: &str = "on";
 pub const ASK: &str = "ask";
 pub const FOLDER: &str = "folder";
+/// Chào các máy tính khác trong cùng mạng.
+pub const FIND: &str = "find";
 /// Tắt mục này thì mọi thứ nhảy thẳng tới chỗ mới.
 pub const ANIMATE: &str = "animate";
 
@@ -20,6 +22,7 @@ pub fn schema() -> Vec<SettingGroup> {
         vec![
             toggle(ON, t("Bật chia sẻ"), false),
             toggle(ASK, t("Hỏi trước khi nhận"), false),
+            toggle(FIND, t("Tìm máy tính khác trong mạng"), true),
             SettingField::new(FOLDER, t("Thư mục nhận"), FieldKind::Text, ""),
         ],
     );

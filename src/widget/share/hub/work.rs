@@ -1,17 +1,20 @@
 //! Luồng lo việc mở, đóng cổng và dọn dẹp cho việc chia sẻ.
 
+use super::super::key::{Own, Papers};
 use super::super::server::Server;
-use super::super::{api, files, net};
+use super::super::{api, files, find, net};
 use super::incoming::{Arrival, Thumb};
+use super::peers::Known;
 use super::{ASK_TIME, AWAY, Door, Hub, NOTE_TIME, State, Step};
 use crate::config;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const PORT: u16 = 47820;
+pub const PORT: u16 = 47820;
 /// Cổng đang bận thì thử các cổng kế tiếp.
 const PORTS: u16 = 10;
 /// Không widget nào hỏi tới trong chừng này thì đóng cổng.
@@ -29,12 +32,28 @@ const MOST_KEPT: usize = 40;
 #[serde(default)]
 struct Memory {
     received: Vec<Kept>,
+    /// Chứng chỉ và khóa của máy này. Mất nó thì phải làm quen lại với mọi máy tính.
+    own: Option<Papers>,
+    /// Các máy tính đã liên kết.
+    known: Vec<Known>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Kept {
     sender: String,
     paths: Vec<PathBuf>,
+}
+
+/// Việc cần làm ở lượt này.
+struct Plan {
+    /// Có widget đang hiện.
+    watched: bool,
+    /// Cổng nên mở.
+    open: bool,
+    /// Chào các máy khác trong mạng.
+    find: bool,
+    /// Thư mục nhận.
+    folder: PathBuf,
 }
 
 impl Hub {
@@ -45,16 +64,21 @@ impl Hub {
         self.recall(&file);
         let mut saved = self.memory();
         let mut server: Option<Server> = None;
+        let mut finder: Option<find::Finder> = None;
         let mut swept = PathBuf::new();
         let mut looked: Option<Instant> = None;
         let mut before = false;
         loop {
             std::thread::sleep(TURN);
-            let (watched, open, folder) = self.plan();
+            let Plan { watched, open, find, folder } = self.plan();
             if server.is_some() && !open {
                 // Báo trước để các trang web ngừng chờ, rồi mới đóng cổng.
                 self.shut();
                 server = None;
+            }
+            if finder.is_some() && !(open && find) {
+                finder = None;
+                self.deaf();
             }
             self.tidy();
             // Vừa bật thì mở ngay, không đợi tới lượt.
@@ -65,6 +89,12 @@ impl Hub {
                 if server.is_none() {
                     server = self.open(only);
                 }
+                if finder.is_none() && find {
+                    finder = find::Finder::start(self.clone(), only);
+                }
+            }
+            if server.is_some() {
+                self.dial();
             }
             if slow {
                 looked = Some(Instant::now());
@@ -89,8 +119,7 @@ impl Hub {
         }
     }
 
-    /// Có widget đang hiện không, cổng có nên mở không, và thư mục nhận.
-    fn plan(&self) -> (bool, bool, PathBuf) {
+    fn plan(&self) -> Plan {
         let mut state = self.lock();
         let watched = state.wanted.is_some_and(|at| at.elapsed() < IDLE);
         if !state.wish.on {
@@ -98,12 +127,15 @@ impl Hub {
         }
         // Ẩn widget giữa chừng thì file đang chạy vẫn đi nốt.
         let open = state.wish.on && (watched || state.busy());
-        (watched, open, state.wish.folder.clone())
+        Plan { watched, open, find: state.wish.find, folder: state.wish.folder.clone() }
     }
 
     fn open(self: &Arc<Self>, only: Option<Ipv4Addr>) -> Option<Server> {
         let ip = IpAddr::V4(only.unwrap_or(Ipv4Addr::UNSPECIFIED));
-        let start = |port| Server::start((ip, port).into(), api::handler(self.clone())).ok();
+        let start = |port| {
+            let own = Some(self.own().clone());
+            Server::start((ip, port).into(), own, api::handler(self.clone())).ok()
+        };
         let server = (PORT..PORT + PORTS).find_map(start);
         self.change(|state| {
             state.door = server.as_ref().map_or(Door::Stuck, |s| Door::Open(s.at.port()));
@@ -117,6 +149,7 @@ impl Hub {
             state.door = Door::Closed;
             state.code = None;
             state.knocks.clear();
+            state.hang_up_all();
             state.draw_link();
         });
     }
@@ -195,13 +228,18 @@ impl Hub {
         let state = self.lock();
         let done = state.arrivals.iter().filter(|a| a.step == Step::Done);
         let kept = done.map(|a| Kept { sender: a.sender.clone(), paths: a.paths.to_vec() });
-        Memory { received: kept.collect() }
+        let own = self.own.get().map(|own| own.papers.clone());
+        Memory { received: kept.collect(), own, known: state.known() }
     }
 
     fn recall(&self, file: &Path) {
         let text = std::fs::read(file).unwrap_or_default();
         let memory: Memory = serde_json::from_slice(&text).unwrap_or_default();
+        if let Some(own) = memory.own.and_then(Own::load) {
+            let _ = self.own.set(Arc::new(own));
+        }
         self.change(|state| {
+            state.remember(memory.known);
             for kept in memory.received {
                 let id = state.new_id();
                 state.arrivals.push(Arrival::kept(id, kept.sender, kept.paths));
@@ -216,22 +254,35 @@ fn save(file: &Path, memory: &Memory) -> std::io::Result<()> {
         std::fs::create_dir_all(folder)?;
     }
     let new = file.with_extension("json.tmp");
-    std::fs::write(&new, serde_json::to_vec_pretty(memory)?)?;
+    // Trong file có khóa của máy này, nên người dùng khác trên máy không được đọc.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&new)?.write_all(&serde_json::to_vec_pretty(memory)?)?;
     std::fs::rename(new, file)
 }
 
 impl State {
     fn busy(&self) -> bool {
-        let sending = self.devices.iter().any(|d| super::outgoing::progress(&self.offers, d.id).1);
+        let going = |d: &super::Device| super::outgoing::progress(&self.offers, d.id).running;
+        let sending = self.devices.iter().any(going);
         sending || self.arrivals.iter().any(Arrival::busy)
     }
 
-    /// Tắt chia sẻ: mọi máy phải xin vào lại từ đầu.
+    /// Tắt chia sẻ. Trang web ở máy khác phải xin vào lại từ đầu, còn máy tính đã quen thì vẫn nhớ.
     fn leave_all(&mut self) {
-        while let Some(id) = self.devices.first().map(|d| d.id) {
+        let mut changed = self.hang_up_all();
+        while let Some(id) = self.devices.iter().find(|d| d.mate.is_none()).map(|d| d.id) {
             self.unlink(id);
-            self.version += 1;
+            changed = true;
         }
+        if !self.offers.is_empty() || self.arrivals.iter().any(Arrival::open) {
+            self.offers.clear();
+            self.stop_arrivals(|_| true);
+            changed = true;
+        }
+        self.version += u64::from(changed);
         self.waiting.clear();
         self.wrong.clear();
         self.reached = false;
@@ -256,10 +307,48 @@ impl State {
             let online = device.open > 0 || device.seen.elapsed() < AWAY;
             changed |= std::mem::replace(&mut device.online, online) != online;
         }
+        changed |= self.expire_mates();
         let done: Vec<_> =
             self.arrivals.iter().filter(|a| a.step == Step::Done).map(|a| a.id).collect();
         let old = &done[..done.len().saturating_sub(MOST_KEPT)];
         self.arrivals.retain(|a| !old.contains(&a.id));
         changed | !old.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::files::tests::Temp;
+    use super::*;
+
+    #[test]
+    fn links_and_the_own_key_outlive_the_app() {
+        let temp = Temp::new("memory");
+        let file = temp.0.join("share.json");
+        let (old, friend) = (Hub::default(), Own::new());
+        let known = serde_json::json!({
+            "key": friend.key, "name": "Laptop", "kind": "computer", "at": "192.168.1.8:47820"
+        });
+        let known = serde_json::from_value(known).unwrap();
+        let own = old.own().key;
+        old.change(|state| state.remember(vec![known]));
+        save(&file, &old.memory()).unwrap();
+
+        let new = Arc::<Hub>::default();
+        new.recall(&file);
+        assert_eq!(new.own().key, own);
+        assert!(new.memory() == old.memory());
+        new.change(|state| state.wish.on = true);
+        let view = new.view();
+        assert_eq!((view.peers[0].name.as_str(), view.peers[0].direct), ("Laptop", true));
+        assert!(!view.peers[0].online && new.visit_mate(friend.key).is_some());
+
+        // File của bản cũ chưa có khóa, và file hỏng, thì tạo khóa mới chứ không báo lỗi.
+        for text in [r#"{"received":[]}"#, "{", r#"{"own":{"cert":"00","secret":"zz"}}"#] {
+            std::fs::write(&file, text).unwrap();
+            let hub = Hub::default();
+            hub.recall(&file);
+            assert_ne!(hub.own().key, own);
+        }
     }
 }

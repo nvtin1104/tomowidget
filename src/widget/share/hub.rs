@@ -5,17 +5,22 @@
 
 mod incoming;
 mod outgoing;
+mod peers;
 mod work;
 
 pub use incoming::{Declared, Refusal};
-pub use outgoing::Parcel;
+pub use outgoing::{Item, Parcel};
+pub use peers::{End, Hello, Meet};
+pub use work::PORT;
 
 use super::files::Incoming;
+use super::key::Own;
 use super::net::Address;
 use super::server::Line;
 use eframe::egui::ColorImage;
 use incoming::Arrival;
 use outgoing::Offer;
+use peers::{Mate, Meeting, Near, Promise};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,6 +69,8 @@ pub struct Wish {
     pub on: bool,
     /// Hỏi trước khi nhận file.
     pub ask: bool,
+    /// Chào các máy tính khác trong cùng mạng, và cho chúng thấy máy này.
+    pub find: bool,
     pub folder: PathBuf,
 }
 
@@ -77,6 +84,14 @@ pub enum Trouble {
     Missing,
     /// Máy kia mất liên lạc giữa chừng.
     Lost,
+    /// Máy kia từ chối.
+    Refused,
+    /// Máy kia không lưu được file.
+    Theirs,
+    /// Quá nhiều file trong một lượt.
+    Many,
+    /// Gọi không được máy muốn liên kết.
+    Unreachable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -117,10 +132,16 @@ pub struct Peer {
     pub name: String,
     pub kind: Kind,
     pub online: bool,
+    /// Máy thấy trong mạng mà chưa liên kết.
+    pub near: bool,
+    /// Máy cài TomoWidget: tự nhận file, không cần ai bấm tải về.
+    pub direct: bool,
     /// Phần đã đi của những gì đang gửi tới máy này. `None` khi không gửi gì.
     pub sending: Option<f32>,
     /// Máy kia đang tải về, chứ không phải còn chờ bấm nút.
     pub running: bool,
+    /// Máy kia đang chờ người dùng của nó đồng ý nhận.
+    pub asked: bool,
     /// Số lượt gửi đã xong, để biết lúc nào vừa xong thêm một lượt.
     pub sent: u64,
 }
@@ -132,6 +153,8 @@ pub struct Guest {
     pub name: String,
     pub kind: Kind,
     pub ip: IpAddr,
+    /// Số phải giống ở cả hai máy tính.
+    pub code: Option<String>,
 }
 
 /// Một ô ở hàng dưới: một lượt gửi tới, có thể gồm nhiều file.
@@ -161,6 +184,10 @@ pub struct View {
     pub chosen: usize,
     pub link: Option<Arc<Link>>,
     pub peers: Vec<Peer>,
+    /// Các máy tính ở gần chưa liên kết.
+    pub near: Vec<Peer>,
+    /// Máy mình đang làm quen.
+    pub meet: Option<Meet>,
     pub guests: Vec<Guest>,
     pub tiles: Vec<Tile>,
     /// Số thứ đang nằm chờ chọn máy nhận.
@@ -168,6 +195,20 @@ pub struct View {
     pub note: Option<Trouble>,
     /// Đã có máy khác vào được, nên mạng và tường lửa đều thông.
     pub reached: bool,
+}
+
+impl View {
+    /// Chưa có máy nào nhận được file ngay. Máy tính đã quen mà đang vắng thì không tính.
+    pub fn alone(&self) -> bool {
+        self.peers.iter().all(|p| p.direct && !p.online)
+    }
+
+    /// Mọi máy có mặt trên quỹ đạo. Mạng đông thì chỉ hiện vài máy ở gần, phần còn lại nằm ở trang
+    /// quản lý.
+    pub fn all(&self) -> impl Iterator<Item = &Peer> {
+        let room = MOST_DEVICES.saturating_sub(self.peers.len()).max(2);
+        self.peers.iter().chain(self.near.iter().take(room))
+    }
 }
 
 // ---------------------------------------------------------------- bên trong
@@ -185,6 +226,25 @@ struct Device {
     /// Đổi khi trang web ở máy đó cần vẽ lại.
     version: u64,
     sent: u64,
+    /// Có khi máy đó cài TomoWidget.
+    mate: Option<Mate>,
+}
+
+impl Device {
+    fn new(id: Id, name: String, kind: Kind) -> Self {
+        Self {
+            id,
+            token: secret(26),
+            name,
+            kind,
+            seen: Instant::now(),
+            open: 0,
+            online: true,
+            version: 1,
+            sent: 0,
+            mate: None,
+        }
+    }
 }
 
 struct Knock {
@@ -194,6 +254,19 @@ struct Knock {
     at: Instant,
     /// `Some(None)` là bị từ chối, có chuỗi là được vào.
     answer: Option<Option<String>>,
+    /// Có khi bên xin là máy cài TomoWidget.
+    promise: Option<Promise>,
+}
+
+impl Knock {
+    fn new(guest: Guest, promise: Option<Promise>) -> Self {
+        Self { guest, secret: secret(26), at: Instant::now(), answer: None, promise }
+    }
+
+    /// Hỏi người dùng được chưa.
+    fn asking(&self) -> bool {
+        self.answer.is_none() && self.promise.as_ref().is_none_or(|p| p.open)
+    }
 }
 
 struct Code {
@@ -216,9 +289,12 @@ struct State {
     code: Option<Code>,
     link: Option<Arc<Link>>,
     devices: Vec<Device>,
+    near: Vec<Near>,
+    meeting: Option<Meeting>,
     knocks: Vec<Knock>,
     offers: Vec<Offer>,
     arrivals: Vec<Arrival>,
+    refused: Vec<String>,
     /// Phần nhận dở đã bỏ, chờ xóa khỏi đĩa.
     trash: Vec<Incoming>,
     waiting: Vec<PathBuf>,
@@ -236,6 +312,7 @@ pub struct Hub {
     bell: Condvar,
     /// Hai file cùng thư mục tới một lúc thì chỉ một bên được tạo thư mục.
     making: Mutex<()>,
+    own: OnceLock<Arc<Own>>,
 }
 
 /// Kết quả của việc xin vào.
@@ -315,24 +392,22 @@ impl State {
 
     /// Thêm một máy vừa được phép vào. `None` nếu đã đủ máy và máy nào cũng đang dùng.
     fn link_device(&mut self, who: &Who) -> Option<(Id, String)> {
+        self.make_room()?;
+        let id = self.new_id();
+        let device = Device::new(id, self.free_name(&who.name, None), who.kind);
+        let token = device.token.clone();
+        self.devices.push(device);
+        Some((id, token))
+    }
+
+    /// Đủ máy rồi thì bỏ máy vắng lâu nhất. Điện thoại quét lại mã là xong nên bỏ trước.
+    fn make_room(&mut self) -> Option<()> {
         if self.devices.len() >= MOST_DEVICES {
-            let gone = self.devices.iter().filter(|d| d.open == 0).min_by_key(|d| d.seen)?.id;
+            let away = self.devices.iter().filter(|d| d.open == 0);
+            let gone = away.min_by_key(|d| (d.mate.is_some(), d.seen))?.id;
             self.unlink(gone);
         }
-        let id = self.new_id();
-        let token = secret(26);
-        self.devices.push(Device {
-            id,
-            token: token.clone(),
-            name: self.free_name(&who.name, None),
-            kind: who.kind,
-            seen: Instant::now(),
-            open: 0,
-            online: true,
-            version: 1,
-            sent: 0,
-        });
-        Some((id, token))
+        Some(())
     }
 
     /// Tên chưa máy nào dùng, để hai chiếc cùng loại không lẫn vào nhau.
@@ -348,6 +423,9 @@ impl State {
     }
 
     fn unlink(&mut self, id: Id) {
+        if let Some(session) = self.mate(id).and_then(|m| m.session.take()) {
+            session.stop();
+        }
         self.devices.retain(|d| d.id != id);
         self.offers.retain(|o| o.to != id);
         self.stop_arrivals(|a| a.from == Some(id));
@@ -413,18 +491,22 @@ impl Hub {
     pub fn view(&self) -> View {
         let state = self.lock();
         let peers = state.devices.iter().map(|d| {
-            let (sending, running) = outgoing::progress(&state.offers, d.id);
+            let going = outgoing::progress(&state.offers, d.id);
             Peer {
                 id: d.id,
                 name: d.name.clone(),
                 kind: d.kind,
                 online: d.online,
-                sending,
-                running,
+                near: false,
+                direct: d.mate.is_some(),
+                sending: going.part,
+                running: going.running,
+                asked: going.asked,
                 sent: d.sent,
             }
         });
-        let asking = state.knocks.iter().filter(|k| k.answer.is_none());
+        let peers = peers.filter(|_| state.wish.on);
+        let asking = state.knocks.iter().filter(|k| k.asking());
         View {
             on: state.wish.on,
             door: state.door,
@@ -432,6 +514,8 @@ impl Hub {
             chosen: state.chosen_index(),
             link: state.link.clone(),
             peers: peers.collect(),
+            near: state.near(),
+            meet: state.meet(),
             guests: asking.map(|k| k.guest.clone()).collect(),
             tiles: state.arrivals.iter().map(Arrival::tile).collect(),
             waiting: state.waiting.len(),
@@ -469,14 +553,21 @@ impl Hub {
     pub fn answer(self: &Arc<Self>, guest: Id, yes: bool) {
         let linked = self.change(|state| {
             let index = state.knocks.iter().position(|k| k.guest.id == guest)?;
-            let knock = &state.knocks[index].guest;
-            let (ip, who) = (knock.ip, Who { name: knock.name.clone(), kind: knock.kind });
-            let linked = if yes { state.link_device(&who) } else { None };
+            let guest = state.knocks[index].guest.clone();
+            let mate = state.knocks[index].promise.as_ref().map(|p| p.parts());
+            let who = Who { name: guest.name.clone(), kind: guest.kind };
+            let linked = match mate {
+                _ if !yes => None,
+                None => state.link_device(&who),
+                Some(mate) => state.accept_mate(&guest, mate).map(|id| (id, String::new())),
+            };
             if linked.is_none() {
                 // Bị từ chối thì khoan cho xin lại.
-                state.wrong.insert(ip, (WRONG, Instant::now()));
+                state.wrong.insert(guest.ip, (WRONG, Instant::now()));
             }
-            state.knocks[index].answer = Some(linked.clone().map(|(_, token)| token));
+            if let Some(knock) = state.knocks.iter_mut().find(|k| k.guest.id == guest.id) {
+                knock.answer = Some(linked.clone().map(|(_, token)| token));
+            }
             linked.map(|(id, _)| id)
         });
         if let Some(id) = linked {
@@ -484,7 +575,22 @@ impl Hub {
         }
     }
 
-    pub fn disconnect(&self, device: Id) {
+    /// Ngắt một máy và quên nó luôn.
+    pub fn disconnect(self: &Arc<Self>, device: Id) {
+        let told = self.change(|state| {
+            // Máy đang gọi vào thì tự biết ở yêu cầu kế tiếp.
+            let mate = state.mate(device).filter(|m| m.way != peers::Way::Serving);
+            let told = mate.and_then(|m| Some((m.key, m.at?)));
+            state.unlink(device);
+            told
+        });
+        if let Some((key, at)) = told {
+            self.say_goodbye(key, at);
+        }
+    }
+
+    /// Máy kia tự ngắt.
+    pub fn left(&self, device: Id) {
         self.change(|state| state.unlink(device));
     }
 
@@ -538,7 +644,7 @@ impl Hub {
 
     /// Đợi người dùng trả lời trên widget.
     pub fn wait_for_answer(&self, secret: &str, line: &Line, patience: Duration) -> Paired {
-        self.wait(patience, line, |state| {
+        self.wait(patience, &|| !line.gone(), |state| {
             let Some(index) = state.knocks.iter().position(|k| same(&k.secret, secret)) else {
                 return Some(Paired::Refused);
             };
@@ -551,8 +657,12 @@ impl Hub {
 
     /// Nhận ra máy đã liên kết.
     pub fn visit(self: &Arc<Self>, token: &str) -> Option<Visit> {
+        self.visit_by(|d| d.mate.is_none() && same(&d.token, token))
+    }
+
+    fn visit_by(self: &Arc<Self>, which: impl Fn(&Device) -> bool) -> Option<Visit> {
         let mut state = self.lock();
-        let device = state.devices.iter_mut().find(|d| same(&d.token, token))?;
+        let device = state.devices.iter_mut().find(|d| which(d))?;
         device.open += 1;
         device.seen = Instant::now();
         let (id, back) = (device.id, !std::mem::replace(&mut device.online, true));
@@ -593,15 +703,16 @@ impl Hub {
         };
         let new =
             |state: &mut State| page(state).filter(|p| !p.as_ref().is_some_and(|p| p.0 == since));
-        let found = self.wait(patience, line, new).or_else(|| page(&mut self.lock()));
+        let found = self.wait(patience, &|| !line.gone(), new).or_else(|| page(&mut self.lock()));
         found.flatten().map(|(_, value)| value)
     }
 
-    /// Gọi `ready` mỗi khi trạng thái đổi, tới khi nó có câu trả lời hoặc hết kiên nhẫn.
+    /// Gọi `ready` mỗi khi trạng thái đổi, tới khi nó có câu trả lời, hết kiên nhẫn, hoặc không còn
+    /// ai đợi.
     fn wait<T>(
         &self,
         patience: Duration,
-        line: &Line,
+        alive: &dyn Fn() -> bool,
         ready: impl Fn(&mut State) -> Option<T>,
     ) -> Option<T> {
         let end = Instant::now() + patience;
@@ -619,7 +730,7 @@ impl Hub {
             state = turn.unwrap_or_else(PoisonError::into_inner).0;
             if looked.elapsed() >= second {
                 drop(state);
-                if line.gone() {
+                if !alive() {
                     return None;
                 }
                 looked = Instant::now();
@@ -640,10 +751,11 @@ impl State {
         if self.knocks.len() >= MOST_GUESTS {
             return Paired::Crowded;
         }
-        let guest =
-            Guest { id: self.new_id(), name: self.free_name(&who.name, None), kind: who.kind, ip };
-        let secret = secret(26);
-        self.knocks.push(Knock { guest, secret: secret.clone(), at: Instant::now(), answer: None });
+        let name = self.free_name(&who.name, None);
+        let guest = Guest { id: self.new_id(), name, kind: who.kind, ip, code: None };
+        let knock = Knock::new(guest, None);
+        let secret = knock.secret.clone();
+        self.knocks.push(knock);
         Paired::Asked(secret)
     }
 }
@@ -657,5 +769,11 @@ impl Hub {
             state.addresses = vec![Address { ip, name: "thử".into(), wifi: false }];
             state.door = Door::Open(at.port());
         });
+    }
+
+    /// Một lượt của luồng nền.
+    pub fn turn_for_tests(self: &Arc<Self>) {
+        self.tidy();
+        self.dial();
     }
 }

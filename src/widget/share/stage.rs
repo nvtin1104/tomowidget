@@ -2,7 +2,7 @@
 //!
 //! Mọi thứ đều có đích đến và tự dừng hẳn khi tới nơi, nên widget đứng yên thì không phải vẽ lại.
 
-use super::hub::{Guest, Id, Link, Peer, Step, Tile, View};
+use super::hub::{Guest, Id, Link, Meet, Peer, Step, Tile, View};
 use eframe::egui::{Context, ImageData, TextureHandle, TextureOptions, Vec2, vec2};
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -21,6 +21,8 @@ const PUFF: f32 = 0.4;
 pub const WAVE: f32 = 0.8;
 /// Số giây hiện dấu kiểm sau khi xong.
 pub const CHEER: f32 = 1.8;
+/// Đang gọi máy khác thì cứ chừng này giây sóng lại lan ra một lần.
+const RING: f32 = 1.1;
 /// Lâu không vẽ thì không nhảy bù quá chừng này.
 const LONGEST: f32 = 0.05;
 
@@ -160,6 +162,8 @@ impl Slot {
 #[derive(Clone)]
 pub enum Ask {
     Guest(Guest),
+    /// Mình đang làm quen với máy khác.
+    Meet(Meet),
     Files(Tile),
 }
 
@@ -167,14 +171,31 @@ impl Ask {
     pub fn first(view: &View) -> Option<Self> {
         let files = || view.tiles.iter().find(|tile| tile.step == Step::Waiting);
         let guest = view.guests.first().cloned().map(Self::Guest);
-        guest.or_else(|| files().cloned().map(Self::Files))
+        let meet = || view.meet.clone().map(Self::Meet);
+        guest.or_else(meet).or_else(|| files().cloned().map(Self::Files))
     }
 
-    pub fn id(&self) -> Id {
+    /// Đổi khi câu hỏi hoặc các nút đổi.
+    pub fn id(&self) -> (Id, bool, bool) {
         match self {
-            Self::Guest(guest) => guest.id,
-            Self::Files(tile) => tile.id,
+            Self::Guest(guest) => (guest.id, false, false),
+            Self::Meet(meet) => (meet.id, meet.code.is_some(), meet.sure),
+            Self::Files(tile) => (tile.id, false, false),
         }
+    }
+
+    /// Số để so với màn hình của máy kia.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Guest(guest) => guest.code.as_deref(),
+            Self::Meet(meet) => meet.code.as_deref(),
+            Self::Files(_) => None,
+        }
+    }
+
+    /// Chỉ có nút thôi, vì còn phải chờ máy kia.
+    pub fn waiting(&self) -> bool {
+        matches!(self, Self::Meet(meet) if meet.code.is_none() || meet.sure)
     }
 }
 
@@ -214,6 +235,8 @@ pub struct Stage {
     pub flip: Spring,
     pub bubble: Spring,
     flow: Spring,
+    /// Bao lâu nữa thì sóng gọi lại lan ra.
+    ring: f32,
     /// Quãng đường nét đứt của quỹ đạo đã chạy.
     pub turn: f32,
     /// Giờ của những thứ lắc lư khi có file kéo vào.
@@ -318,6 +341,15 @@ impl Stage {
             return false;
         }
         self.puff(cue.tray, dt);
+        self.ring = if view.meet.is_some() { self.ring - dt } else { 0. };
+        if self.ring < 0.
+            && let Some(meet) = &view.meet
+        {
+            self.ring = RING;
+            let near = self.planet(meet.id).is_some();
+            let spot = if near { Spot::Planet(meet.id) } else { Spot::Core };
+            self.waves.push(Wave { spot, age: 0. });
+        }
         for paper in &mut self.papers {
             paper.age += dt;
         }
@@ -327,18 +359,23 @@ impl Stage {
             wave.age += dt;
         }
         self.waves.retain(|w| w.age < WAVE);
-        moving || !self.papers.is_empty() || !self.waves.is_empty()
+        moving || view.meet.is_some() || !self.papers.is_empty() || !self.waves.is_empty()
     }
 
     fn move_planets(&mut self, view: &View, cue: &Cue, dt: f32) -> bool {
         let still = dt.is_infinite();
-        let count = view.peers.len();
+        let all: Vec<_> = view.all().collect();
+        let count = all.len();
         let angle = |i: usize| START + TAU * i as f32 / count.max(1) as f32;
         for planet in &mut self.planets {
-            planet.gone = !view.peers.iter().any(|p| p.id == planet.peer.id);
+            planet.gone = !all.iter().any(|p| p.id == planet.peer.id);
         }
-        for (i, peer) in view.peers.iter().enumerate() {
+        for (i, &peer) in all.iter().enumerate() {
             if let Some(planet) = self.planets.iter_mut().find(|p| p.peer.id == peer.id) {
+                if planet.peer.near && !peer.near && !still {
+                    // Vừa liên kết xong thì sáng lên một nhịp.
+                    self.waves.push(Wave { spot: Spot::Planet(peer.id), age: 0. });
+                }
                 if peer.sent > planet.peer.sent {
                     self.events.push(Event::Sent(peer.id));
                     if !still {
@@ -361,14 +398,14 @@ impl Stage {
                 puff: (0., 0.),
                 gone: false,
             });
-            if !still {
+            if !still && !peer.near {
                 self.waves.push(Wave { spot: Spot::Core, age: 0. });
             }
         }
         let mut moving = false;
         for planet in &mut self.planets {
             let id = planet.peer.id;
-            let index = view.peers.iter().position(|p| p.id == id);
+            let index = all.iter().position(|p| p.id == id);
             let aimed = cue.aim == Some(id);
             if let Some(i) = index {
                 moving |= planet.angle.pull(angle(i), SOFT, dt);
@@ -382,6 +419,7 @@ impl Stage {
                     (_, true, true) => 1.34,
                     (_, true, false) => 1.1,
                     (_, false, true) => 1.05,
+                    _ if planet.peer.near => 0.84,
                     _ => 1.,
                 };
                 moving |= planet.size.pull(size, BOUNCY, dt);
@@ -499,7 +537,18 @@ mod tests {
     fn peer(id: Id) -> Peer {
         let name = format!("Máy {id}");
         let kind = Kind::Phone;
-        Peer { id, name, kind, online: true, sending: None, running: false, sent: 0 }
+        Peer {
+            id,
+            name,
+            kind,
+            online: true,
+            near: false,
+            direct: false,
+            sending: None,
+            running: false,
+            asked: false,
+            sent: 0,
+        }
     }
 
     fn tile(id: Id, step: Step, got: u64) -> Tile {
@@ -601,6 +650,7 @@ mod tests {
     #[test]
     fn the_next_question_slides_in_from_the_start() {
         let guest = |id| Guest {
+            code: None,
             id,
             name: "Máy".into(),
             kind: Kind::Phone,
@@ -616,7 +666,7 @@ mod tests {
         stage.follow(&asking, &quiet, FRAME);
         assert!(stage.bubble.at < 0.5);
         settle(&mut stage, &asking, &quiet);
-        assert_eq!((stage.bubble.at, stage.ask.as_ref().unwrap().id()), (1., 2));
+        assert_eq!((stage.bubble.at, stage.ask.as_ref().unwrap().id().0), (1., 2));
     }
 
     #[test]

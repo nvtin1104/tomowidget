@@ -106,19 +106,21 @@ impl Layout {
         Rect::from_center_size(c, Vec2::splat(20. * self.s))
     }
 
-    /// Lời hỏi: khung, nút từ chối và nút đồng ý.
-    pub fn bubble(&self) -> [Rect; 3] {
+    /// Lời hỏi: khung, nút từ chối và nút đồng ý. Còn phải chờ thì chỉ có một nút, rộng cả hàng.
+    pub fn bubble(&self, ask: &Ask) -> [Rect; 3] {
         let (s, w) = (self.s, self.full.width() - 16. * self.s);
         let bottom = self.full.bottom() - 8. * s;
-        let frame = Rect::from_min_size(
-            pos2(self.full.left() + 8. * s, bottom - 72. * s),
-            vec2(w, 72. * s),
-        );
+        let tall = if ask.code().is_some() { 104. } else { 72. } * s;
+        let corner = pos2(self.full.left() + 8. * s, bottom - tall);
+        let frame = Rect::from_min_size(corner, vec2(w, tall));
         let half = (w - 28. * s) / 2.;
         let button = |i: f32| {
             let left = frame.left() + 10. * s + i * (half + 8. * s);
             Rect::from_min_size(pos2(left, frame.bottom() - 34. * s), vec2(half, 25. * s))
         };
+        if ask.waiting() {
+            return [frame, button(0.).union(button(1.)), Rect::NOTHING];
+        }
         [frame, button(0.), button(1.)]
     }
 
@@ -296,7 +298,7 @@ impl<'a> Pen<'a> {
     fn tie(&self, p: &Painter, stage: &Stage, planet: &Planet) {
         let at = planet.at();
         let (from, to) = (CORE * (1. + 0.17 * stage.open.at), at.length() - PLANET);
-        if !planet.peer.online || to <= from {
+        if !planet.peer.online || planet.peer.near || to <= from {
             return;
         }
         let way = at.normalized();
@@ -337,9 +339,16 @@ impl<'a> Pen<'a> {
         if planet.lit.at > 0. {
             glow(p, at, r * 2.1, theme::tint(c.accent, 0.3 * planet.lit.at));
         }
-        p.circle_filled(at, r, c.face.lerp_to_gamma(c.raised, planet.lit.at));
+        let fill = c.face.lerp_to_gamma(c.raised, planet.lit.at);
+        p.circle_filled(at, r, theme::tint(fill, if peer.near { 0.7 } else { 1. }));
         let edge = if peer.online { theme::tint(c.accent, 0.6) } else { theme::tint(c.dim, 0.5) };
-        p.circle_stroke(at, r, Stroke::new(1.3 * s, edge.lerp_to_gamma(c.accent, planet.lit.at)));
+        let edge = Stroke::new(1.3 * s, edge.lerp_to_gamma(c.accent, planet.lit.at));
+        if peer.near {
+            // Chưa liên kết thì viền đứt.
+            p.extend(Shape::dashed_line(&arc(at, r, 1.), edge, 3.2 * s, 3. * s));
+        } else {
+            p.circle_stroke(at, r, edge);
+        }
 
         // Vòng tiến độ chạy tiếp cho tròn rồi mới mờ đi.
         let left = (CHEER - planet.cheer) / CHEER;
@@ -353,12 +362,9 @@ impl<'a> Pen<'a> {
             p.add(Shape::line(arc(at, r + 3.6 * s, planet.ring.at), line));
         }
         let check = (left * 6.).min((1. - left) * 8.).clamp(0., 1.);
-        let color = if peer.online { c.ink } else { c.dim };
-        let icon = match peer.kind {
-            Kind::Phone => Icon::Phone,
-            Kind::Tablet => Icon::Tablet,
-            Kind::Computer => Icon::Computer,
-        };
+        let known = peer.online && !peer.near;
+        let color = if known { c.ink } else { c.dim.lerp_to_gamma(c.ink, planet.lit.at) };
+        let icon = face(peer.kind);
         theme::draw_icon(p, at, r * 0.5, icon, theme::tint(color, 1. - check));
         if check > 0. {
             theme::draw_icon(p, at, r * 0.45 * check, Icon::Check, theme::tint(c.accent, check));
@@ -711,19 +717,28 @@ impl<'a> Pen<'a> {
         let (c, s) = (self.c, self.s);
         let p = &self.faded(shown);
         let down = vec2(0., (1. - shown) * 26. * s);
-        let [frame, no, yes] = self.l.bubble().map(|r| r.translate(down));
+        let [frame, no, yes] = self.l.bubble(ask).map(|r| r.translate(down));
         // Nền đặc để che hẳn những gì bên dưới.
         let fill = c.back.lerp_to_gamma(c.ink, 0.14);
         let line = Stroke::new(1. * s, theme::tint(c.accent, 0.6));
         p.rect(frame, 12. * s, fill, line, StrokeKind::Inside);
         let (icon, say, about) = match ask {
             Ask::Guest(guest) => {
-                let icon = match guest.kind {
-                    Kind::Phone => Icon::Phone,
-                    Kind::Tablet => Icon::Tablet,
-                    Kind::Computer => Icon::Computer,
+                let about = match guest.code {
+                    Some(_) => t("Chỉ cho phép khi máy kia hiện đúng số này").to_owned(),
+                    None => guest.ip.to_string(),
                 };
-                (icon, tf("{} muốn kết nối", &guest.name), guest.ip.to_string())
+                (face(guest.kind), tf("{} muốn kết nối", &guest.name), about)
+            }
+            Ask::Meet(meet) => {
+                let (say, about) = match (&meet.code, meet.sure) {
+                    (None, _) => (tf("Đang gọi {}", &meet.name), ""),
+                    (_, false) => {
+                        (tf("So số với {}", &meet.name), t("Hai màn hình phải hiện cùng một số"))
+                    }
+                    (_, true) => (tf("Chờ {} cho phép", &meet.name), ""),
+                };
+                (face(meet.kind), say, about.to_owned())
             }
             Ask::Files(tile) => {
                 let what = match (tile.count, tile.folder) {
@@ -743,6 +758,11 @@ impl<'a> Pen<'a> {
         let title = self.text(p, at, Align2::LEFT_TOP, &say, look);
         let look = (theme::body(10. * s), c.dim, width);
         self.text(p, pos2(x, title.bottom() - 1. * s), Align2::LEFT_TOP, &about, look);
+        if let Some(code) = ask.code() {
+            let look = (theme::semibold(23. * s), c.accent, frame.width() - 20. * s);
+            let at = pos2(frame.center().x, no.top() - 21. * s);
+            self.text(p, at, Align2::CENTER_CENTER, &spaced(code), look);
+        }
         let label = |rect: Rect, text: &str, color: Color32| {
             let look = (theme::semibold(11.5 * s), color, rect.width() - 8. * s);
             self.text(p, rect.center(), Align2::CENTER_CENTER, text, look);
@@ -750,12 +770,39 @@ impl<'a> Pen<'a> {
         let round = 7. * s;
         let line = Stroke::new(1. * s, theme::tint(c.ink, if hover.no { 0.6 } else { 0.25 }));
         p.rect_stroke(no, round, line, StrokeKind::Inside);
-        label(no, t("Từ chối"), c.ink);
+        let [refuse, accept] = words(ask);
+        label(no, refuse, c.ink);
+        if ask.waiting() {
+            return;
+        }
         let fill = if hover.yes { c.accent.lerp_to_gamma(c.ink, 0.25) } else { c.accent };
         p.rect_filled(yes, round, fill);
-        let accept = if matches!(ask, Ask::Guest(_)) { t("Cho phép") } else { t("Nhận") };
         label(yes, accept, theme::contrast(fill));
     }
+}
+
+/// Chữ trên hai nút của lời hỏi.
+pub fn words(ask: &Ask) -> [&'static str; 2] {
+    match ask {
+        Ask::Guest(_) => [t("Từ chối"), t("Cho phép")],
+        Ask::Meet(_) if ask.waiting() => [t("Hủy"), ""],
+        Ask::Meet(_) => [t("Khác nhau"), t("Giống nhau")],
+        Ask::Files(_) => [t("Từ chối"), t("Nhận")],
+    }
+}
+
+pub fn face(kind: Kind) -> Icon {
+    match kind {
+        Kind::Phone => Icon::Phone,
+        Kind::Tablet => Icon::Tablet,
+        Kind::Computer => Icon::Computer,
+    }
+}
+
+/// Tách sáu chữ số làm hai nhóm cho dễ đọc.
+pub fn spaced(code: &str) -> String {
+    let (left, right) = code.split_at_checked(3).unwrap_or((code, ""));
+    format!("{left} {right}")
 }
 
 /// Tờ giấy gấp góc. Ở cỡ 1 nó cao 12 điểm.

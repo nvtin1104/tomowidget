@@ -10,14 +10,22 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Nhiều file nhất trong một lượt gửi.
+/// Nhiều file nhất trong một lượt gửi từ trang web, và từ máy tính.
 const MOST_PARTS: usize = 5000;
+const MOST_FROM_MATE: usize = 50_000;
+/// Nhớ chừng này lượt đã từ chối, để máy kia nối lại thì không gửi lại từ đầu.
+const MOST_REFUSED: usize = 64;
 /// Đang nhận mà không có thêm gì trong chừng này thì coi như máy kia đã bỏ.
 pub const STALE: Duration = Duration::from_secs(600);
+/// Máy tính đã quen thì sẽ quay lại gửi tiếp, có khi sau một đêm.
+const STALE_MATE: Duration = Duration::from_secs(24 * 3600);
+/// Giữa hai file của cùng một lượt.
+const LULL: Duration = Duration::from_secs(3);
 
 /// Một file mà máy kia sắp gửi.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Declared {
+    #[serde(default)]
     pub name: String,
     pub size: u64,
     /// Giờ sửa file, mili giây tính từ 1970.
@@ -49,6 +57,8 @@ enum Place {
     /// Một kết nối đang ghi.
     Busy(Line),
     Done,
+    /// Máy kia không đọc được file này nên không gửi.
+    Skipped,
 }
 
 struct Part {
@@ -87,6 +97,10 @@ pub struct Arrival {
     folder: bool,
     parts: Vec<Part>,
     roots: Vec<Root>,
+    /// Còn bao nhiêu file chưa xong, và tổng số byte.
+    left: usize,
+    size: u64,
+    got: u64,
     pub step: Step,
     /// Lần cuối có thêm dữ liệu.
     moved: Instant,
@@ -109,6 +123,9 @@ impl Arrival {
             folder: first.is_some_and(|p| p.is_dir()),
             parts: vec![],
             roots: vec![],
+            left: 0,
+            size: 0,
+            got: 0,
             step: Step::Done,
             moved: Instant::now(),
             paths: paths.into(),
@@ -125,8 +142,8 @@ impl Arrival {
             name: self.name.clone(),
             folder: self.folder,
             count: if self.step == Step::Done { self.paths.len() } else { all },
-            size: self.parts.iter().map(|p| p.size).sum(),
-            got: self.parts.iter().map(|p| p.got).sum(),
+            size: self.size,
+            got: self.got,
             step: self.step,
             paths: self.paths.clone(),
             thumb: match &self.thumb {
@@ -143,7 +160,19 @@ impl Arrival {
 
     /// Còn kết nối đang ghi.
     pub fn busy(&self) -> bool {
-        self.parts.iter().any(|p| matches!(p.place, Place::Busy(_)))
+        self.step == Step::Running
+            && (self.moved.elapsed() < LULL
+                || self.parts.iter().any(|p| matches!(p.place, Place::Busy(_))))
+    }
+
+    /// Thêm một file đã xong hoặc bỏ qua. Hết file thì xong cả lượt.
+    fn close(&mut self, folder: &Path) {
+        self.left = self.left.saturating_sub(1);
+        if self.left == 0 && self.step == Step::Running {
+            self.paths = self.finished(folder).into();
+            let empty = self.paths.is_empty();
+            self.step = if empty { Step::Failed(Trouble::Lost) } else { Step::Done };
+        }
     }
 
     /// Mọi thứ đã nhận xong, theo thứ tự người gửi chọn.
@@ -172,14 +201,28 @@ impl State {
 
     /// Bỏ những lượt nhận mà máy kia không gửi tiếp.
     pub fn drop_stale(&mut self) -> bool {
-        let State { arrivals, wish, trash, .. } = self;
-        let stale = |a: &&mut Arrival| a.open() && !a.busy() && a.moved.elapsed() > STALE;
+        let State { arrivals, wish, trash, devices, .. } = self;
+        let mate = |id: Option<Id>| devices.iter().any(|d| Some(d.id) == id && d.mate.is_some());
+        let stale = |a: &&mut Arrival| {
+            let patience = if mate(a.from) { STALE_MATE } else { STALE };
+            a.open() && !a.busy() && a.moved.elapsed() > patience
+        };
         let mut dropped = false;
         for arrival in arrivals.iter_mut().filter(stale) {
             arrival.fail(Trouble::Lost, &wish.folder, trash);
             dropped = true;
         }
         dropped
+    }
+
+    /// Người dùng không muốn nhận lượt này, dù máy kia có khai báo lại.
+    fn refuse(&mut self, arrival: Id) {
+        let one = self.arrivals.iter().find(|a| a.id == arrival && a.open());
+        if let Some(key) = one.map(|a| a.key.clone()).filter(|key| !key.is_empty()) {
+            self.refused.push(key);
+            let old = self.refused.len().saturating_sub(MOST_REFUSED);
+            self.refused.drain(..old);
+        }
     }
 
     fn part(&mut self, device: Id, part: Id) -> Option<(&mut Arrival, usize)> {
@@ -189,7 +232,7 @@ impl State {
 }
 
 impl Arrival {
-    fn open(&self) -> bool {
+    pub fn open(&self) -> bool {
         matches!(self.step, Step::Waiting | Step::Running)
     }
 
@@ -198,6 +241,7 @@ impl Arrival {
         for part in &mut self.parts {
             match std::mem::replace(&mut part.place, Place::Waiting) {
                 Place::Done => part.place = Place::Done,
+                Place::Skipped => {}
                 Place::Busy(line) => line.cut(),
                 Place::Resting(file) => trash.push(file),
                 Place::Waiting => {}
@@ -222,9 +266,11 @@ impl Hub {
         device: Id,
         key: &str,
         files: &[Declared],
-    ) -> Option<(Id, Vec<Id>, bool)> {
-        if files.is_empty() || files.len() > MOST_PARTS {
-            return None;
+    ) -> Result<(Id, Vec<Id>, bool), Refusal> {
+        let mate = self.lock().mate(device).is_some();
+        let most = if mate { MOST_FROM_MATE } else { MOST_PARTS };
+        if files.is_empty() || files.len() > most {
+            return Err(Refusal::Trouble(Trouble::Many));
         }
         let mut roots: Vec<Root> = Vec::new();
         let mut parts = Vec::new();
@@ -247,11 +293,16 @@ impl Hub {
             parts.push(Part { root, path, size: file.size, got: 0, time, place: Place::Waiting });
         }
         self.change(|state| {
-            let sender = state.device(device)?.name.clone();
-            let same = |a: &&Arrival| a.from == Some(device) && !key.is_empty() && a.key == key;
-            if let Some(old) = state.arrivals.iter().find(same) {
+            let sender = state.device(device).ok_or(Refusal::Gone)?.name.clone();
+            if state.refused.iter().any(|refused| refused == key) {
+                return Err(Refusal::Gone);
+            }
+            let same = |a: &Arrival| a.from == Some(device) && !key.is_empty() && a.key == key;
+            // Lần trước hỏng thì làm lại từ đầu.
+            state.arrivals.retain(|a| !(same(a) && matches!(a.step, Step::Failed(_))));
+            if let Some(old) = state.arrivals.iter().find(|a| same(a)) {
                 let ids = (1..=old.parts.len() as Id).map(|i| old.id + i).collect();
-                return Some((old.id, ids, old.step == Step::Waiting));
+                return Ok((old.id, ids, old.step == Step::Waiting));
             }
             let id = state.new_id();
             state.next += parts.len() as Id;
@@ -268,6 +319,9 @@ impl Hub {
                 sender,
                 name,
                 folder: !roots.is_empty(),
+                left: parts.len(),
+                size: parts.iter().map(|p| p.size).fold(0, u64::saturating_add),
+                got: 0,
                 parts,
                 roots,
                 step: if ask { Step::Waiting } else { Step::Running },
@@ -275,7 +329,7 @@ impl Hub {
                 paths: Arc::default(),
                 thumb: Thumb::Unseen,
             });
-            Some((id, ids, ask))
+            Ok((id, ids, ask))
         })
     }
 
@@ -283,6 +337,7 @@ impl Hub {
     pub fn accept(&self, arrival: Id, yes: bool) {
         self.change(|state| {
             if !yes {
+                state.refuse(arrival);
                 state.arrivals.retain(|a| a.id != arrival || a.step != Step::Waiting);
             } else if let Some(one) = state.arrivals.iter_mut().find(|a| a.id == arrival)
                 && one.step == Step::Waiting
@@ -296,6 +351,7 @@ impl Hub {
     /// Bỏ một ô khỏi hàng dưới. Đang nhận thì dừng lại; file đã nhận vẫn nằm trong thư mục.
     pub fn forget(&self, arrival: Id) {
         self.change(|state| {
+            state.refuse(arrival);
             state.stop_arrivals(|a| a.id == arrival && a.step == Step::Running);
             state.arrivals.retain(|a| a.id != arrival);
         });
@@ -308,6 +364,51 @@ impl Hub {
         });
     }
 
+    /// Chỉ giữ những lượt mà máy kia còn đang gửi.
+    pub fn keep_only(&self, device: Id, keys: &[String]) {
+        let mut state = self.lock();
+        let gone = |a: &Arrival| a.from == Some(device) && a.open() && !keys.contains(&a.key);
+        if state.arrivals.iter().any(gone) {
+            state.version += 1;
+            state.stop_arrivals(gone);
+            drop(state);
+            self.bell.notify_all();
+        }
+    }
+
+    /// Đợi người dùng đồng ý nhận. `false` là từ chối, hoặc cuộc gọi đã dứt.
+    pub fn accepted(&self, arrival: Id, alive: &dyn Fn() -> bool) -> bool {
+        let step = |state: &mut State| match state.arrivals.iter().find(|a| a.id == arrival) {
+            Some(a) if a.step == Step::Waiting => None,
+            found => Some(found.is_some()),
+        };
+        loop {
+            let found = self.wait(Duration::from_secs(60), alive, step);
+            if found.is_some() || !alive() {
+                return found.unwrap_or(false);
+            }
+        }
+    }
+
+    /// Máy kia không gửi được file này. Các file khác vẫn nhận tiếp.
+    pub fn skip(&self, device: Id, part: Id) {
+        self.change(|state| {
+            let folder = state.wish.folder.clone();
+            let Some((arrival, index)) = state.part(device, part) else { return };
+            let one = &mut arrival.parts[index];
+            if arrival.step != Step::Running || matches!(one.place, Place::Done | Place::Skipped) {
+                return;
+            }
+            let old = std::mem::replace(&mut one.place, Place::Skipped);
+            arrival.size = arrival.size.saturating_sub(std::mem::take(&mut one.size));
+            arrival.got = arrival.got.saturating_sub(std::mem::take(&mut one.got));
+            arrival.close(&folder);
+            if let Place::Resting(file) = old {
+                state.trash.push(file);
+            }
+        });
+    }
+
     /// Đã nhận tới đâu, để máy kia biết phải gửi tiếp từ đâu.
     pub fn received(&self, device: Id, part: Id) -> Result<u64, Refusal> {
         let mut state = self.lock();
@@ -316,7 +417,7 @@ impl Hub {
         match (arrival.step, &one.place) {
             (Step::Waiting, _) => Err(Refusal::Asking),
             (Step::Failed(why), _) => Err(Refusal::Trouble(why)),
-            (_, Place::Done) => Err(Refusal::Full(one.size)),
+            (_, Place::Done | Place::Skipped) => Err(Refusal::Full(one.size)),
             (Step::Done, _) => Err(Refusal::Gone),
             (Step::Running, _) => Ok(one.got),
         }
@@ -333,7 +434,7 @@ impl Hub {
             };
             let one = &mut arrival.parts[index];
             match (arrival.step, &one.place) {
-                (_, Place::Done) => return Err(Refusal::Full(one.size)),
+                (_, Place::Done | Place::Skipped) => return Err(Refusal::Full(one.size)),
                 (Step::Running, _) => {}
                 (Step::Waiting, _) => return Err(Refusal::Asking),
                 (Step::Failed(why), _) => return Err(Refusal::Trouble(why)),
@@ -350,7 +451,7 @@ impl Hub {
                     let turn = self.bell.wait_timeout(state, Duration::from_millis(100));
                     state = turn.unwrap_or_else(PoisonError::into_inner).0;
                 }
-                Place::Waiting | Place::Resting(_) | Place::Done => {
+                _ => {
                     let busy = Place::Busy(line.clone());
                     if let Place::Resting(file) = std::mem::replace(&mut one.place, busy) {
                         return Ok(file);
@@ -401,6 +502,7 @@ impl Hub {
         match state.part(device, part) {
             Some((arrival, index)) if arrival.step == Step::Running => {
                 arrival.parts[index].got += n;
+                arrival.got += n;
                 arrival.moved = Instant::now();
                 true
             }
@@ -424,7 +526,10 @@ impl Hub {
         let (got, full) = (file.got, file.full());
         let time = {
             let mut state = self.lock();
-            let found = state.part(device, part).filter(|(a, _)| a.step == Step::Running);
+            let open = |(a, i): &(&mut Arrival, usize)| {
+                a.step == Step::Running && !matches!(a.parts[*i].place, Place::Skipped)
+            };
+            let found = state.part(device, part).filter(open);
             let Some((arrival, index)) = found else {
                 // Bị hủy trong lúc đang ghi. Thả khóa trước vì bỏ file là phải xóa trên đĩa.
                 drop(state);
@@ -453,11 +558,7 @@ impl Hub {
                 }
                 arrival.parts[index].path = path;
             }
-            let all = arrival.parts.iter().all(|p| matches!(p.place, Place::Done));
-            if arrival.step == Step::Running && all {
-                arrival.paths = arrival.finished(&folder).into();
-                arrival.step = Step::Done;
-            }
+            arrival.close(&folder);
         });
         Ok((got, true))
     }
