@@ -1,6 +1,6 @@
 # TomoWidget
 
-**Desktop widgets for Windows and Linux: clocks, timers, a music player, file sharing with your phone, and usage tracking for AI coding tools.**
+**Desktop widgets for Windows and Linux: clocks, timers, a music player, file sharing with phones and other computers, and usage tracking for AI coding tools.**
 
 Version 0.3.0 · Windows and Linux · [System design](docs/DESIGN.md) · [License](LICENSE)
 
@@ -14,7 +14,7 @@ TomoWidget puts small glass panels on your desktop. Place as many as you like on
 | **Countdown** | Counts down a duration or to a date. Run several at once. |
 | **Stopwatch** | Measures elapsed time. |
 | **Music player** | Shows and controls what is playing in another app, with a live sound wave and lyrics, in 16 ready-made looks. |
-| **File sharing** | Sends files to your phone and receives files from it over the same Wi-Fi. The phone needs no app. |
+| **File sharing** | Sends files to your phone or another computer and receives files from them over the same Wi-Fi. The phone needs no app; the other computer needs TomoWidget. |
 | **AI tokens** | Daily token chart for Claude Code, Codex or Antigravity. |
 | **AI limits** | How much of your 5-hour and weekly limits you have used. |
 
@@ -77,7 +77,7 @@ The app is created at `target\release\tomowidget.exe`, or `target/release/tomowi
 
 - **Music** works with apps that report playback to the system, such as Spotify or YouTube in a browser. On Linux, this means apps that support MPRIS. Buttons the app does not support are dimmed. The wave follows all sound from your speakers, not only the music.
 - **Lyrics** come from [LRCLIB](https://lrclib.net), and not every song has them. When there are none, the lyrics area hides itself.
-- **File sharing** needs both devices on the same network. Some guest networks keep devices apart. On Windows, press **Allow** on the widget's page once to let phones through the firewall. The connection is not encrypted, so use it on networks you trust.
+- **File sharing** needs both devices on the same network. Some guest networks keep devices apart. On Windows, press **Allow** on the widget's page once to let other devices through the firewall. Between two computers the connection is encrypted. To a phone it is not, so use that on networks you trust.
 - **AI limits** needs the official `claude` or `agy` command-line tool, signed in. Codex needs to have been used at least once. The widget lists any steps still to do.
 - **AI tokens** counts only usage recorded on this computer.
 
@@ -91,7 +91,7 @@ TomoWidget has no account and no telemetry.
 | Song title, artist, album and length | Sent to `lrclib.net` to find lyrics. Turn off **Show lyrics from lrclib.net** to stop this. For YouTube, this is the video title and channel name. |
 | Cover art | On Linux, downloaded from the address the music app gives when it is not a file on your computer. On Windows, the music app provides the picture itself. |
 | Speaker audio | Analyzed in memory to draw the wave and find the beat, never saved or sent. With the wave turned off, a big cover, record, cassette or glowing background still listens while music plays; turn off **Pulse with the beat** to stop this. |
-| Shared files | Sent straight between your computer and the linked device over your network, never through a server. The port is open only while sharing is on and the widget is showing. Received files go to `Downloads/TomoWidget` unless you choose another folder. |
+| Shared files | Sent straight between your computer and the linked device over your network, never through a server. The port is open only while sharing is on and the widget is showing. During that time, other computers on the network can see this computer's name; you can turn that off. Received files go to `Downloads/TomoWidget` unless you choose another folder. |
 | AI tool logs | Read on your computer, never changed or sent |
 | AI limits | Requested by the official Claude Code or Antigravity tool using its own sign-in. TomoWidget does not read your credentials. |
 

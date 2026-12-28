@@ -7,6 +7,7 @@ This page describes how the file sharing widget talks to other devices. For the 
 - [Calls](#calls)
 - [Sending a file to the computer](#sending-a-file-to-the-computer)
 - [Getting a file from the computer](#getting-a-file-from-the-computer)
+- [Between two computers](#between-two-computers)
 - [Safety](#safety)
 - [Limits](#limits)
 
@@ -16,7 +17,9 @@ The computer runs a small HTTP/1.1 server. A phone opens its web page in a brows
 
 The server listens on TCP port 47820, or on the first free port of the next nine. It is open only while sharing is on and a sharing widget is showing. When the last widget is hidden, transfers in progress finish first, then the port closes.
 
-Traffic is **not encrypted**. Browsers reject certificates that a computer signs for itself, so the page has to use plain HTTP. Anyone who can listen in on the network can read the files. Use it on networks you trust.
+Traffic with a **browser is not encrypted**. Browsers reject certificates that a computer signs for itself, so the page has to use plain HTTP. Anyone who can listen in on the network can read the files. Use it on networks you trust.
+
+Traffic **between two computers** that run TomoWidget is encrypted with TLS 1.3. Both kinds use the same port: a connection that starts with the byte `0x16` is TLS, anything else is plain HTTP.
 
 ## Getting in
 
@@ -84,14 +87,71 @@ If the connection drops, call `files/{id}` to learn the position and go on from 
 
 A folder arrives as a zip file. It is written while it is sent, without compression and without a temporary file. Its size is known beforehand, so the browser can show progress. A zip download cannot be continued.
 
+## Between two computers
+
+Every copy of TomoWidget has its own key pair (ECDSA P-256) and a certificate it signed itself. The SHA-256 of that certificate is the computer's **key**. Both sides of a connection show their certificate, so each knows which computer is at the other end without a cookie or a password.
+
+### Finding each other
+
+While sharing and **Find other computers on the network** are on, each computer sends a short greeting to the multicast group `239.255.47.82`, UDP port 47820: three times in the first two seconds, then every 5 seconds. It does not leave the local network.
+
+```json
+{ "tomo": 1, "key": "first 32 hex digits of the key", "name": "LAPTOP", "kind": "computer", "port": 47820 }
+```
+
+A computer that hears a new one answers it directly. Port 0 means goodbye. A computer that has been silent for 16 seconds is taken off the widget.
+
+Greetings are not signed and anyone can fake one. They only supply an address. Which computer it really is gets checked when connecting. If the network blocks multicast, type the other computer's address on the widget's page instead.
+
+### Linking for the first time
+
+The computer that calls is A, the other one is B.
+
+1. A makes up a random 32-byte number and sends `POST meet` with its name and the number's SHA-256 (`commit`).
+2. B answers with its own random number (`nonce`).
+3. A sends `POST meet` with its number (`open`). B checks it against the SHA-256.
+4. Both compute six digits from the two keys and the two numbers, and show them. The user compares the screens, confirms on A and allows on B.
+
+If someone sits in between, the two computers see different keys, so the digits differ. Because A commits to its number first, neither side can try out numbers until the digits match. A forger has one chance in a million per attempt, and an address that was refused has to wait for a minute.
+
+After that, each computer remembers the other's key, and they connect without asking. **Disconnect** forgets the key on both sides, or on the other side the next time the two meet.
+
+### Staying connected
+
+One computer calls and the other answers, so only one of them has to be reachable through its firewall. When both could call, the one with the lower key goes first and the other waits 3 seconds. The caller pushes its own files and fetches those of the other side, over up to three connections at a time in each direction.
+
+These calls need the key of a linked computer:
+
+| Call | Body or query | Answer |
+|---|---|---|
+| `POST meet` | `{"name", "kind", "port", "commit"}` | `{"name", "kind", "port", "nonce"}`, or 409 when both invited each other and the other invitation counts |
+| `POST meet` | `{"open"}` | Waits up to 15 seconds: 200, 202 to ask again, or 403 |
+| `POST join` | `{"name", "kind", "port", "keys"}`. `keys` are the batches the caller is still sending. | The other side's greeting. 401 means the link was forgotten. |
+| `GET look/{offer}` | | `{"key", "files"}`, in the form that `send` takes |
+| `GET get/{offer}/{row}/{piece}` | | One file of the offer. Supports `Range`. |
+| `POST skip` | `{"id"}` of a file | The caller cannot read this file and goes on with the next |
+| `POST asked` | `{"id"}` of an offer | The caller's user is being asked first |
+| `POST got` | `{"id", "lost"}` | The offer has arrived. `lost` means some files were missing. |
+| `POST refuse` | `{"id", "why"}`: `refused`, `many`, `theirs` or `lost` | The offer will not be fetched |
+| `POST leave` | | Forgets the link |
+
+`state`, `send`, `files` and `cancel` work as they do for a phone.
+
+- **Folders keep their structure** instead of becoming a zip file. Empty folders inside are not sent.
+- **An interrupted transfer goes on where it stopped** once the connection is back, for up to 24 hours. If the receiving app was closed in between, the unfinished file starts over. If the sending app was closed, the transfer is gone.
+- **A file that changes while it is being sent is skipped,** because its two halves would not fit together.
+- **Files for a computer that is off** wait until it is back, as long as the sending app stays open.
+
 ## Safety
+
+- **Only linked computers get past the first step.** An unknown key can only call `meet` and `leave`; everything else returns 401. The keys and this computer's private key are in `share.json`. On Linux only the user can read that file.
 
 - **Other websites cannot use the server.** The `Host` header has to be an IP address or `localhost`, which stops DNS rebinding. Calls that change something need a matching `Origin` and the `X-Tomo` header.
 - **File names from other devices are cleaned.** Folders outside the receive folder, reserved names on Windows, control characters and characters that hide the real extension are removed.
 - **Nothing is overwritten.** A second `photo.jpg` becomes `photo (2).jpg`. A file is written with the ending `.tomopart` and renamed when it is complete. If the app closes in the middle, leftovers older than a day are deleted when a sharing widget is next shown.
 - **Received files are never opened by the app.** On Windows they are marked as coming from the internet, so Windows and Office show their usual warnings.
 - **Files are offered one device at a time.** A device can only get what was dropped onto it, and only see its own batches.
-- **The firewall is changed only by the user.** On Windows, **Allow** on the widget's page starts the app once with admin rights, after Windows asks. It adds one incoming rule for this app that covers TCP and the local network only, and turns off rules that block it.
+- **The firewall is changed only by the user.** On Windows, **Allow** on the widget's page starts the app once with admin rights, after Windows asks. It adds one incoming rule for this app that covers the local network only, for TCP (files) and UDP (finding other computers), and turns off rules that block it.
 
 ## Limits
 
@@ -100,5 +160,6 @@ A folder arrives as a zip file. It is written while it is sent, without compress
 | Linked devices | 8. The one that has been away longest makes room for a new one. |
 | Devices waiting for an answer | 3 |
 | Connections | 96, and 24 from one address |
-| One request body | 9 MB for a piece, 1 MB for JSON |
-| Files | 5,000 in one batch to the computer, 50,000 in one folder from it |
+| One request body | 9 MB for a piece, 1 MB for JSON (9 MB from a linked computer) |
+| Files | 5,000 in one batch to the computer, 50,000 in one folder from it, 50,000 in one drop between computers |
+| Computers nearby | 32 are remembered; the widget shows the first few, its page shows all |

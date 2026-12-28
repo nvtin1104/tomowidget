@@ -155,12 +155,14 @@ The computer sits in the middle and linked devices circle it. Drop files on a de
 |---|---|
 | Shared state: devices, transfers, received files | `hub.rs` and `hub/`. One copy for the whole app, whatever the number of widgets. |
 | Server, calls, zip files | `server.rs`, `api.rs`, `zip.rs` |
+| Two computers | `key.rs` holds this computer's key and the encryption, `find.rs` finds others on the network, `dial.rs` and `peer.rs` are the calling side, `hub/peers.rs` decides who calls and remembers links |
 | Web page for phones | `page.html`, filled in by `page.rs` with the theme colors and the phone's language |
 | Saving files safely | `files.rs` |
 | Choosing the address | `net.rs`. Cards with a way out to the network come first, and those of virtual machines are left out. The arrows below the QR code switch between addresses. |
 | Firewall | `firewall.rs`, Windows only |
 | Drawing and motion | `orbit.rs` draws, `stage.rs` moves |
 
+- **Computers nearby** have a dashed outline until they are linked. Clicking one, or dropping files on it, starts linking: both screens show the same six digits. The widget shows a few of them; the widget's page lists all and takes an address when the network keeps computers from finding each other.
 - **Dropping on the middle** sends to the only device. With several devices, the files wait until you pick one. With none, the QR code appears and the first device to join gets them.
 - **Sharing is one switch for the whole app.** On, ask first and the receive folder are shared settings, because there is one port and one folder.
 - **Dragging out** offers copy and move, so the target decides as usual: a file manager moves within a drive and copies to another. A file that was moved or deleted leaves the row.
@@ -219,7 +221,7 @@ Settings are stored in `%APPDATA%\TomoWidget\config\config.json`, or `~/.config/
 
 The current format is version 7. Files from versions 2 to 6 are upgraded automatically, and the original is first saved beside it, for example as `config.v6.json`. A file that is damaged or older than version 2 is also saved, then replaced with defaults. Existing backups are never overwritten. A file from an unknown version is left alone and reported as an error.
 
-Received files that are still in the row of the sharing widget are listed in `share.json` in the same folder. Linked devices are not saved.
+`share.json` in the same folder belongs to file sharing: received files still in the widget's row, this computer's own key and the linked computers. Linked phones are not saved. The file holds a private key, so do not copy it to another computer.
 
 `theme` and `welcomed` were added without a new version. A file without them means Graphite and a user who does not need the welcome page.
 
@@ -278,11 +280,11 @@ The result is in `target\dist`. On Windows, the C runtime is linked into the `.e
 
 ## Status
 
-The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0. File sharing over the same network is new and not released yet.
+The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates, add-ons, multiple screens and six languages are working in 0.3.0. File sharing with phones and between computers on the same network is new and not released yet.
 
 ### Not built yet
 
-- [ ] **More ways to share files.** Directly between two computers, over the internet, over Wi-Fi made by the computer, with an Android app, and over Bluetooth.
+- [ ] **More ways to share files.** Over the internet, over Wi-Fi made by the computer, with an Android app, and over Bluetooth.
 - [ ] **Widgets from outside the app.** The manifest and settings schema are already plain data so they can be loaded from a package, but there is no package format, loader or isolation yet.
 - [ ] **Widget store.** Depends on external widgets.
 - [ ] **Installer, code signing and automatic updates.** On Windows the app is a single unsigned `.exe`; on Linux there is a `.deb` but no package repository.
@@ -301,7 +303,8 @@ The clock, countdown, stopwatch, music and AI widgets, shared alarms, templates,
 - [ ] The music pulse and song changes with real songs. They were checked with a generated drum track and made-up songs.
 - [ ] Lyrics beside the cover with a real song. The layout has been checked with sample lines.
 - [ ] The music player on Linux with real sound and lyrics. Eight templates have been checked on a virtual screen with a sample MPRIS player.
-- [ ] File sharing with a real phone: scanning the QR code, choosing files, saving them, and leaving the browser in the middle.
+- [ ] File sharing with a real phone in the long run: large files, and leaving the browser in the middle. Linking and sending have been tried by hand.
+- [ ] Two real computers on a real Wi-Fi network. Linking and transfers have been checked between Windows and a Linux container, and finding each other between copies on one computer and between containers.
 - [ ] Dragging files in and out on Windows with a real mouse. On Linux it was tested with a mouse on a virtual screen, with Thunar and PCManFM-Qt.
 - [ ] The **Allow** button for the Windows firewall. Reading the rules has been checked.
 - [ ] Linux on a real desktop. It has been tested in containers with a virtual X11 screen (openbox and the Xfce panel) and software rendering, not on GNOME or KDE, on Wayland, on several monitors, or with a real graphics card.
